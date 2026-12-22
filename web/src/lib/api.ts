@@ -12,6 +12,7 @@ import type {
   Report,
   Root,
   Session,
+  SourceCapabilities,
   Settings,
   Source,
   SshProfile,
@@ -122,7 +123,32 @@ export const api = {
   updateSettings: (s: Settings) =>
     req<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(s) }),
   listRoots: () => req<Root[]>('/api/sources/roots'),
+  getSourceCapabilities: () =>
+    req<SourceCapabilities>('/api/sources/capabilities'),
   listProfiles: () => req<SshProfile[]>('/api/sources/profiles'),
+  createProfile: (body: {
+    name: string;
+    host: string;
+    port: number;
+    user: string;
+    base_path: string;
+    fingerprint: string;
+  }) =>
+    req<SshProfile>('/api/sources/profiles', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  updateProfile: (id: string, body: { name: string; fingerprint: string }) =>
+    req<SshProfile>(`/api/sources/profiles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
+  deleteProfile: (id: string) =>
+    req<void>(`/api/sources/profiles/${id}`, { method: 'DELETE' }),
+  testProfile: (id: string) =>
+    req<void>(`/api/sources/profiles/${id}/test`, { method: 'POST' }),
+  testSource: (id: string) =>
+    req<void>(`/api/sources/${id}/test`, { method: 'POST' }),
   listSources: () => req<Source[]>('/api/sources'),
   createSource: (s: Partial<Source>) =>
     req<Source>('/api/sources', { method: 'POST', body: JSON.stringify(s) }),

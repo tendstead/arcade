@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"arcade/internal/domain"
+	"golang.org/x/crypto/ssh"
 )
 
 // Bounds for scans and downloads.
@@ -39,6 +41,10 @@ type Root struct {
 // Profile is an operator-configured SSH connection profile. KeyFile and
 // KnownHostsFile are server-side only and must never be serialised.
 type Profile struct {
+	Managed        bool   `json:"managed"`
+	PublicKey      string `json:"public_key,omitempty"`
+	Fingerprint    string `json:"fingerprint,omitempty"`
+	signer         ssh.Signer
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	Host           string `json:"host"`
@@ -62,6 +68,7 @@ type profileFile struct {
 
 // Config holds operator configuration. Empty means default-deny.
 type Config struct {
+	Managed  *Vault
 	Roots    []Root
 	Profiles []Profile
 }
@@ -80,6 +87,11 @@ func (c *Config) Root(id string) (Root, bool) {
 func (c *Config) Profile(id string) (Profile, bool) {
 	if c == nil {
 		return Profile{}, false
+	}
+	if c.Managed != nil {
+		if p, ok := c.Managed.get(id); ok {
+			return p, true
+		}
 	}
 	for _, p := range c.Profiles {
 		if p.ID == id {
@@ -215,25 +227,20 @@ func GuessKind(name string, isDir bool) string {
 // ScanLocal walks rootAbs/subpath read-only. Symlinks are skipped entirely
 // (never followed), save directories are skipped, and the walk is bounded.
 func ScanLocal(rootAbs, subpath string) ([]Candidate, error) {
-	base := filepath.Join(rootAbs, filepath.FromSlash(subpath))
-	info, err := os.Lstat(base)
+	root, err := sourceRoot(rootAbs, subpath)
 	if err != nil {
-		return nil, fmt.Errorf("source location unavailable: %w", err)
+		return nil, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("source location is a symlink; refusing")
-	}
+	defer root.Close()
 	var out []Candidate
 	count := 0
-	err = filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(relSlash string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			return err
 		}
-		if p == base {
+		if relSlash == "." {
 			return nil
 		}
-		rel, _ := filepath.Rel(base, p)
-		relSlash := filepath.ToSlash(rel)
 		depth := strings.Count(relSlash, "/") + 1
 		if depth > MaxScanDepth {
 			if d.IsDir() {
@@ -241,10 +248,7 @@ func ScanLocal(rootAbs, subpath string) ([]Candidate, error) {
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
+		if !d.IsDir() && !d.Type().IsRegular() {
 			return nil
 		}
 		if d.IsDir() && isSaveDir(d.Name()) {
@@ -252,7 +256,7 @@ func ScanLocal(rootAbs, subpath string) ([]Candidate, error) {
 		}
 		count++
 		if count > MaxScanEntries {
-			return errScanLimit
+			return ErrScanLimit
 		}
 		c := Candidate{RelPath: relSlash, Name: d.Name(), IsDir: d.IsDir(), Kind: GuessKind(d.Name(), d.IsDir())}
 		if !d.IsDir() {
@@ -264,8 +268,8 @@ func ScanLocal(rootAbs, subpath string) ([]Candidate, error) {
 		out = append(out, c)
 		return nil
 	})
-	if errors.Is(err, errScanLimit) {
-		return out, fmt.Errorf("scan limit reached (%d entries); narrow the subpath", MaxScanEntries)
+	if errors.Is(err, ErrScanLimit) {
+		return out, ErrScanLimit
 	}
 	if err != nil {
 		return nil, err
@@ -274,12 +278,18 @@ func ScanLocal(rootAbs, subpath string) ([]Candidate, error) {
 	return out, nil
 }
 
-var errScanLimit = errors.New("scan limit")
+var ErrScanLimit = errors.New("scan limit")
 
 // JoinRemote joins base + parts with path.Clean and verifies containment.
 func JoinRemote(base string, parts ...string) (string, error) {
+	for _, p := range parts {
+		if p != "" && domain.ValidateRelPath(p) != nil {
+			return "", domain.ErrInvalid
+		}
+	}
+	base = path.Clean(base)
 	joined := path.Clean(path.Join(append([]string{base}, parts...)...))
-	if joined != base && !strings.HasPrefix(joined, base+"/") {
+	if base != "/" && joined != base && !strings.HasPrefix(joined, base+"/") {
 		return "", fmt.Errorf("%w: path escapes source base", domain.ErrInvalid)
 	}
 	return joined, nil
@@ -303,7 +313,7 @@ func ScanRemote(ctx context.Context, fs RemoteFS, base, subpath string) ([]Candi
 			return fmt.Errorf("cannot list %s: %w", dir, err)
 		}
 		for _, e := range entries {
-			if e.Mode&os.ModeSymlink != 0 {
+			if path.Base(e.Name) != e.Name || domain.ValidateRelPath(e.Name) != nil || (!e.IsDir && !e.Mode.IsRegular()) || e.Mode&os.ModeSymlink != 0 {
 				continue
 			}
 			childRel := e.Name
@@ -315,7 +325,7 @@ func ScanRemote(ctx context.Context, fs RemoteFS, base, subpath string) ([]Candi
 			}
 			count++
 			if count > MaxScanEntries {
-				return errScanLimit
+				return ErrScanLimit
 			}
 			c := Candidate{RelPath: childRel, Name: e.Name, IsDir: e.IsDir, Kind: GuessKind(e.Name, e.IsDir)}
 			if !e.IsDir {
@@ -332,8 +342,8 @@ func ScanRemote(ctx context.Context, fs RemoteFS, base, subpath string) ([]Candi
 		return nil
 	}
 	if err := walk(start, "", 1); err != nil {
-		if errors.Is(err, errScanLimit) {
-			return out, fmt.Errorf("scan limit reached (%d entries); narrow the subpath", MaxScanEntries)
+		if errors.Is(err, ErrScanLimit) {
+			return out, ErrScanLimit
 		}
 		return nil, err
 	}
@@ -341,36 +351,82 @@ func ScanRemote(ctx context.Context, fs RemoteFS, base, subpath string) ([]Candi
 	return out, nil
 }
 
-// ResolveLocal resolves rootAbs/subpath/rel to an absolute path, rejecting
-// traversal, symlinks and escapes. Returns the resolved path and Lstat info.
-func ResolveLocal(rootAbs, subpath, rel string) (string, os.FileInfo, error) {
-	if rel != "" {
-		if err := domain.ValidateRelPath(rel); err != nil {
-			return "", nil, err
+// Keep the opened source directory as the boundary for all later I/O.
+func sourceRoot(base, sub string) (*os.Root, error) {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	if sub == "" {
+		return root, nil
+	}
+	defer root.Close()
+	info, err := localInfo(root, sub)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("source must be a directory")
+	}
+	return root.OpenRoot(sub)
+}
+func localInfo(root *os.Root, rel string) (os.FileInfo, error) {
+	if rel == "" {
+		return root.Stat(".")
+	}
+	if err := domain.ValidateRelPath(rel); err != nil {
+		return nil, err
+	}
+	var info os.FileInfo
+	var err error
+	name := ""
+	for _, part := range strings.Split(rel, "/") {
+		name = filepath.Join(name, part)
+		info, err = root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return nil, errors.New("unsupported file type")
 		}
 	}
-	base := filepath.Join(rootAbs, filepath.FromSlash(subpath))
-	target := filepath.Join(base, filepath.FromSlash(rel))
-	info, err := os.Lstat(target)
-	if err != nil {
-		return "", nil, fmt.Errorf("file not found in source: %w", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", nil, errors.New("refusing to serve a symlink")
-	}
-	// Resolve any symlinked parent components and re-check containment.
-	realBase, err := filepath.EvalSymlinks(base)
+	return info, nil
+}
+func ResolveLocal(base, sub, rel string) (string, os.FileInfo, error) {
+	root, err := sourceRoot(base, sub)
 	if err != nil {
 		return "", nil, err
 	}
-	realTarget, err := filepath.EvalSymlinks(target)
+	defer root.Close()
+	info, err := localInfo(root, rel)
 	if err != nil {
 		return "", nil, err
 	}
-	if realTarget != realBase && !strings.HasPrefix(realTarget, realBase+string(filepath.Separator)) {
-		return "", nil, errors.New("path escapes source location")
+	return filepath.Join(base, sub, rel), info, nil
+}
+func OpenLocal(base, sub, rel string) (*os.File, error) {
+	root, err := sourceRoot(base, sub)
+	if err != nil {
+		return nil, err
 	}
-	return realTarget, info, nil
+	defer root.Close()
+	info, err := localInfo(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	if rel == "" {
+		rel = "."
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		f.Close()
+		return nil, errors.New("source changed")
+	}
+	return f, nil
 }
 
 // BrowseEntry is one entry in a directory listing.
@@ -382,20 +438,18 @@ type BrowseEntry struct {
 
 // ListLocal lists one directory inside rootAbs/subpath/rel (rel may be "").
 func ListLocal(rootAbs, subpath, rel string) ([]BrowseEntry, error) {
-	target, info, err := ResolveLocal(rootAbs, subpath, rel)
+	dir, err := OpenLocal(rootAbs, subpath, rel)
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, errors.New("not a directory")
-	}
-	des, err := os.ReadDir(target)
+	defer dir.Close()
+	des, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}
 	var out []BrowseEntry
 	for _, d := range des {
-		if d.Type()&os.ModeSymlink != 0 {
+		if !d.IsDir() && !d.Type().IsRegular() {
 			continue
 		}
 		e := BrowseEntry{Name: d.Name(), IsDir: d.IsDir()}
@@ -428,7 +482,7 @@ func ListRemote(ctx context.Context, fs RemoteFS, base, subpath, rel string) ([]
 	}
 	var out []BrowseEntry
 	for _, e := range entries {
-		if e.Mode&os.ModeSymlink != 0 {
+		if path.Base(e.Name) != e.Name || domain.ValidateRelPath(e.Name) != nil || (!e.IsDir && !e.Mode.IsRegular()) || e.Mode&os.ModeSymlink != 0 {
 			continue
 		}
 		be := BrowseEntry{Name: e.Name, IsDir: e.IsDir}

@@ -8,15 +8,19 @@
     type Game,
     type Root,
     type Source,
+    type SourceCapabilities,
     type SshProfile
   } from '../lib/types';
+  import SshProfiles from './SshProfiles.svelte';
 
   let { onImported }: { onImported?: () => void } = $props();
   let roots = $state<Root[]>([]);
   let profiles = $state<SshProfile[]>([]);
   let sources = $state<Source[]>([]);
   let games = $state<Game[]>([]);
+  let capabilities = $state<SourceCapabilities | null>(null);
   let error = $state('');
+  let notice = $state('');
   let name = $state('');
   let kind = $state<'local' | 'sftp'>('local');
   let rootId = $state('');
@@ -24,10 +28,11 @@
   let subpath = $state('');
   let submitting = $state(false);
   let scanning = $state('');
+  let testingId = $state('');
   let candidates = $state<{ sourceId: string; items: Candidate[] } | null>(
     null
   );
-  let importGame = $state<Record<string, string>>({}); // rel_path -> game id or 'new'
+  let importGame = $state<Record<string, string>>({});
   let importTitle = $state<Record<string, string>>({});
 
   async function load() {
@@ -43,18 +48,36 @@
       sources = s ?? [];
       games = g ?? [];
       if (!rootId && roots[0]) rootId = roots[0].id;
-      if (!profileId && profiles[0]) profileId = profiles[0].id;
+      if (!profiles.some((p) => p.id === profileId))
+        profileId = profiles[0]?.id ?? '';
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load storage';
     }
   }
+  async function loadCapabilities() {
+    try {
+      capabilities = await api.getSourceCapabilities();
+    } catch {
+      // Capabilities are advisory here; profile/source loading still reports
+      // its own errors. Treat unknown as unmanaged so creation stays hidden.
+      capabilities = { managed_ssh: false, demo: false };
+    }
+  }
   $effect(() => {
-    void load();
+    void Promise.all([load(), loadCapabilities()]);
   });
 
   async function create(ev: SubmitEvent) {
     ev.preventDefault();
     if (submitting) return;
+    if (kind === 'local' && !rootId) {
+      error = 'Choose an allowlisted local root.';
+      return;
+    }
+    if (kind === 'sftp' && !profileId) {
+      error = 'Choose an SFTP profile.';
+      return;
+    }
     if (subpath && !isSafeRelPath(subpath)) {
       error =
         'Subpath must be a safe relative path (no .., absolute paths, or backslashes).';
@@ -62,9 +85,10 @@
     }
     submitting = true;
     error = '';
+    notice = '';
     try {
       await api.createSource({
-        name,
+        name: name.trim(),
         kind,
         root_id: kind === 'local' ? rootId : undefined,
         profile_id: kind === 'sftp' ? profileId : undefined,
@@ -73,6 +97,7 @@
       });
       name = '';
       subpath = '';
+      notice = 'Source added. Test it explicitly before scanning.';
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Create failed';
@@ -83,6 +108,9 @@
   async function toggle(src: Source) {
     try {
       await api.updateSource(src.id, { ...src, enabled: !src.enabled });
+      if (candidates?.sourceId === src.id) candidates = null;
+      notice = '';
+      error = '';
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Update failed';
@@ -91,15 +119,38 @@
   async function remove(src: Source) {
     if (
       !confirm(
-        `Remove source “${src.name}”? Catalog entries keep their paths; no files are touched.`
+        `Remove source “${src.name}”? Catalog entries keep their paths. Files stay untouched.`
       )
     )
       return;
-    await api.deleteSource(src.id);
-    await load();
+    try {
+      await api.deleteSource(src.id);
+      if (candidates?.sourceId === src.id) candidates = null;
+      notice = `Removed source “${src.name}”.`;
+      await load();
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Remove failed';
+    }
+  }
+  async function testSource(src: Source) {
+    testingId = src.id;
+    error = '';
+    notice = '';
+    try {
+      await api.testSource(src.id);
+      notice = `Connection test succeeded for “${src.name}”.`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Connection test failed';
+    } finally {
+      testingId = '';
+    }
   }
   async function scan(src: Source) {
     scanning = src.id;
+    candidates = null;
+    importGame = {};
+    importTitle = {};
+    notice = '';
     error = '';
     try {
       candidates = { sourceId: src.id, items: await api.scanSource(src.id) };
@@ -110,18 +161,21 @@
     }
   }
   async function importCandidate(c: Candidate) {
+    const current = candidates;
+    if (!current) return;
     const choice = importGame[c.rel_path] ?? 'new';
     try {
-      await api.importCandidate(candidates!.sourceId, {
+      await api.importCandidate(current.sourceId, {
         rel_path: c.rel_path,
         kind: c.kind,
         ...(choice === 'new'
           ? { title: importTitle[c.rel_path] ?? '' }
           : { game_id: choice })
       });
+      if (candidates?.sourceId !== current.sourceId) return;
       candidates = {
-        ...candidates!,
-        items: candidates!.items.map((x) =>
+        ...candidates,
+        items: candidates.items.map((x) =>
           x.rel_path === c.rel_path ? { ...x, already_associated: true } : x
         )
       };
@@ -133,46 +187,47 @@
 </script>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if notice}<p role="status">{notice}</p>{/if}
 <p class="muted">
-  Roots and SSH profiles are configured by the server operator (allowlist, key
-  files, pinned known_hosts). You add named subfolders inside them. Scanning is
-  read-only and only runs when you press Scan. No passwords or keys are entered
-  here.
+  Scans are read-only. You choose when to scan and which files to import.
 </p>
-
-<section aria-labelledby="roots-h">
-  <h4 id="roots-h">Allowlisted local roots (operator)</h4>
-  {#if roots.length === 0}<p class="muted">
-      No local roots configured. Set <code>ARCADE_ALLOWED_ROOTS</code> on the server.
+{#if capabilities?.demo}
+  <p class="notice-box">
+    Demo · Try the Library subfolder with sample files. Remote connections are
+    disabled.
+  </p>
+{:else if capabilities && !capabilities.managed_ssh}
+  <details>
+    <summary>How to enable managed SFTP profiles</summary>
+    <p>
+      Set <code>ARCADE_SSH_DIR</code> to a private directory on the server. Existing
+      operator profiles remain available.
     </p>
-  {:else}<ul>
-      {#each roots as r (r.id)}<li><code>{r.path}</code></li>{/each}
-    </ul>{/if}
-  <h4>SSH profiles (operator)</h4>
-  {#if profiles.length === 0}<p class="muted">
-      No SSH profiles configured. Set <code>ARCADE_SSH_PROFILES</code> on the server.
-    </p>
-  {:else}<ul>
-      {#each profiles as p (p.id)}<li>
-          {p.name} — {p.user}@{p.host}:{p.port}, base <code>{p.base_path}</code>
-        </li>{/each}
-    </ul>{/if}
-</section>
-
+  </details>
+{/if}
+{#if !roots.length}
+  <p class="muted">
+    Set <code>ARCADE_ALLOWED_ROOTS</code> on the server to allow local directories.
+  </p>
+{/if}
+<h4>Add a storage source</h4>
 <form onsubmit={create} aria-label="Add source">
   <label>
     Name * <input required bind:value={name} placeholder="e.g. Main library" />
   </label>
   <label>
     Kind <select bind:value={kind} aria-label="Source kind">
-      <option value="local">Local directory</option><option value="sftp">
+      <option value="local">Local directory</option><option
+        value="sftp"
+        disabled={capabilities?.demo}
+      >
         SFTP over SSH
       </option>
     </select>
   </label>
   {#if kind === 'local'}
     <label>
-      Root <select
+      Approved root <select
         bind:value={rootId}
         aria-label="Allowlisted root"
         disabled={roots.length === 0}
@@ -182,7 +237,7 @@
     </label>
   {:else}
     <label>
-      Profile <select
+      SFTP profile <select
         bind:value={profileId}
         aria-label="SSH profile"
         disabled={profiles.length === 0}
@@ -194,10 +249,7 @@
     </label>
   {/if}
   <label>
-    Subfolder (relative, blank = root/base itself) <input
-      bind:value={subpath}
-      placeholder="Library"
-    />
+    Subfolder (optional) <input bind:value={subpath} placeholder="Library" />
   </label>
   <button
     type="submit"
@@ -220,15 +272,31 @@
         <nav class="action-group" aria-label="Actions for {src.name}">
           <button
             type="button"
+            onclick={() => testSource(src)}
+            disabled={testingId === src.id || !src.enabled}
+          >
+            {testingId === src.id ? 'Testing…' : 'Test connection'}
+          </button>
+          <button
+            type="button"
             onclick={() => scan(src)}
-            disabled={scanning === src.id || !src.enabled}
+            disabled={!!scanning || !src.enabled}
           >
             {scanning === src.id ? 'Scanning…' : 'Scan for games'}
           </button>
-          <button type="button" onclick={() => toggle(src)}>
+          <button
+            type="button"
+            disabled={scanning === src.id}
+            onclick={() => toggle(src)}
+          >
             {src.enabled ? 'Disable' : 'Enable'}
           </button>
-          <button type="button" class="danger" onclick={() => remove(src)}>
+          <button
+            type="button"
+            class="danger"
+            disabled={scanning === src.id}
+            onclick={() => remove(src)}
+          >
             Remove source
           </button>
         </nav>
@@ -292,3 +360,42 @@
     {/if}
   </section>
 {/if}
+
+{#if capabilities?.managed_ssh || profiles.length}
+  <SshProfiles
+    {profiles}
+    canManage={capabilities?.managed_ssh ?? false}
+    onchanged={load}
+  />
+{/if}
+
+<style>
+  form {
+    max-width: none;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    align-items: end;
+  }
+  label,
+  select,
+  input {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .action-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 0.5rem;
+  }
+  .source-list li {
+    overflow-wrap: anywhere;
+  }
+
+  .notice-box {
+    border: 1px solid var(--ts-border, #ccc);
+    border-radius: 8px;
+    padding: 0.75rem;
+    display: grid;
+    gap: 0.4rem;
+  }
+</style>

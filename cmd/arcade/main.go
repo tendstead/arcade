@@ -1,6 +1,6 @@
 // Command arcade serves the Tendstead Arcade catalog API and, when built,
 // the static web frontend from web/dist. Demo mode uses an in-memory store
-// seeded with synthetic examples only; no files are read or served.
+// seeded with synthetic examples only; only temporary example files are served.
 package main
 
 import (
@@ -89,6 +89,36 @@ func main() {
 		log.Printf("web builds: %d", len(b.Builds))
 	}
 
+	if dir := os.Getenv("ARCADE_SSH_DIR"); !*demo && dir != "" {
+		exposed := []string{"web/dist"}
+		for _, root := range cfg.Roots {
+			exposed = append(exposed, root.Path)
+		}
+		if builds != nil {
+			for _, build := range builds.Builds {
+				exposed = append(exposed, build.Dir)
+			}
+		}
+		vault, err := sources.OpenVault(dir, exposed...)
+		if err != nil {
+			log.Fatalf("ARCADE_SSH_DIR: %v", err)
+		}
+		cfg.Managed = vault
+	}
+	if *demo {
+		dir, err := os.MkdirTemp("", "arcade-example-*")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		if err = os.Mkdir(filepath.Join(dir, "Library"), 0700); err != nil {
+			log.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "Library", "Example.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
+			log.Fatal(err)
+		}
+		cfg.Roots = []sources.Root{{ID: "demo", Path: dir}}
+	}
 	mux := http.NewServeMux()
 	api := httpapi.New(st)
 	api.Access = directory

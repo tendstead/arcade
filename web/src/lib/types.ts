@@ -60,7 +60,9 @@ export interface Root {
   id: string;
   path: string;
 }
-// Non-secret SSH profile metadata only; key/known_hosts paths never leave the server.
+// Non-secret SSH profile metadata only; private keys and known_hosts paths
+// never leave the server. Managed profiles are created in the UI with a
+// server-generated key; legacy profiles are operator-configured and read-only.
 export interface SshProfile {
   id: string;
   name: string;
@@ -68,6 +70,19 @@ export interface SshProfile {
   port: number;
   user: string;
   base_path: string;
+  managed?: boolean;
+  public_key?: string;
+  fingerprint?: string;
+}
+
+export interface SourceCapabilities {
+  managed_ssh: boolean;
+  demo: boolean;
+}
+
+/** OpenSSH SHA256 fingerprints use unpadded base64. */
+export function isPlausibleSha256Fingerprint(value: string): boolean {
+  return /^SHA256:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$/.test(value.trim());
 }
 
 export interface Candidate {

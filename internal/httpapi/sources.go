@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"arcade/internal/domain"
@@ -15,6 +15,12 @@ import (
 
 // Server.Sources is operator configuration; nil means default-deny.
 func (s *Server) registerSources(mux *http.ServeMux) {
+	s.route(mux, "GET /api/sources/capabilities", s.capabilities)
+	s.route(mux, "POST /api/sources/profiles", s.manageProfile)
+	s.route(mux, "PUT /api/sources/profiles/{id}", s.manageProfile)
+	s.route(mux, "DELETE /api/sources/profiles/{id}", s.manageProfile)
+	s.route(mux, "POST /api/sources/profiles/{profile}/test", s.testStorage)
+	s.route(mux, "POST /api/sources/{id}/test", s.testStorage)
 	s.route(mux, "GET /api/sources/roots", s.listRoots)
 	s.route(mux, "GET /api/sources/profiles", s.listProfiles)
 	s.route(mux, "GET /api/sources", s.listSources)
@@ -37,12 +43,7 @@ func (s *Server) listRoots(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) listProfiles(w http.ResponseWriter, _ *http.Request) {
-	// Only non-secret metadata: Profile.KeyFile/KnownHostsFile have json:"-".
-	profiles := []sources.Profile{}
-	if s.Sources != nil && len(s.Sources.Profiles) > 0 {
-		profiles = s.Sources.Profiles
-	}
-	writeJSON(w, http.StatusOK, profiles)
+	writeJSON(w, 200, s.Sources.AllProfiles())
 }
 
 func (s *Server) validateSourceRefs(src domain.Source) error {
@@ -106,6 +107,15 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	old, err := s.Store.GetSource(r.Context(), src.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if old.Kind != src.Kind || old.RootID != src.RootID || old.ProfileID != src.ProfileID || old.Subpath != src.Subpath {
+		problem(w, 409, "Create a separate source for a different location")
+		return
+	}
 	updated, err := s.Store.UpdateSource(r.Context(), src)
 	if err != nil {
 		writeErr(w, err)
@@ -164,7 +174,7 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err2 := sources.ConnectSFTP(r.Context(), prof)
 		if err2 != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err2.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err2)})
 			return
 		}
 		defer fs.Close()
@@ -174,7 +184,7 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "scan failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "scan failed: " + storageMessage(err)})
 		return
 	}
 	assoc := s.associatedPaths(r.Context(), src.ID)
@@ -201,6 +211,10 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if !src.Enabled {
+		problem(w, 409, "Source disabled")
+		return
+	}
 	var req importRequest
 	if !decode(w, r, &req) {
 		return
@@ -214,7 +228,7 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	// Verify the candidate still exists (read-only stat) before cataloguing.
 	if err := s.verifyCandidate(r.Context(), src, req.RelPath); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": storageMessage(err)})
 		return
 	}
 	gameID := req.GameID
@@ -292,6 +306,10 @@ func (s *Server) resolveDistribution(w http.ResponseWriter, r *http.Request) (do
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the source for this distribution was removed"})
 		return domain.Source{}, domain.Distribution{}, false
 	}
+	if !src.Enabled {
+		problem(w, 409, "Source disabled")
+		return domain.Source{}, domain.Distribution{}, false
+	}
 	return src, d, true
 }
 
@@ -311,23 +329,7 @@ func (s *Server) downloadDistribution(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
 			return
 		}
-		target, info, err := sources.ResolveLocal(root.Path, src.Subpath, d.RelPath)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-			return
-		}
-		if info.IsDir() {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "path is a directory; browse it instead"})
-			return
-		}
-		f, err := openLocal(target)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file unavailable"})
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(target)+`"`)
-		http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
+		serveLocal(w, r, root.Path, src.Subpath, d.RelPath)
 	case domain.SourceSFTP:
 		prof, ok := s.Sources.Profile(src.ProfileID)
 		if !ok {
@@ -336,7 +338,7 @@ func (s *Server) downloadDistribution(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err := sources.ConnectSFTP(r.Context(), prof)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err)})
 			return
 		}
 		defer fs.Close()
@@ -352,11 +354,11 @@ func (s *Server) downloadDistribution(w http.ResponseWriter, r *http.Request) {
 		}
 		rc, err := fs.Open(r.Context(), target)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + storageMessage(err)})
 			return
 		}
 		defer rc.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(target)+`"`)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(target)}))
 		w.Header().Set("Content-Length", itoa(st.Size))
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
@@ -393,14 +395,14 @@ func (s *Server) browseDistribution(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err2 := sources.ConnectSFTP(r.Context(), prof)
 		if err2 != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err2.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err2)})
 			return
 		}
 		defer fs.Close()
 		entries, err = sources.ListRemote(r.Context(), fs, prof.BasePath, src.Subpath, joinRel(d.RelPath, rel))
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "browse failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "browse failed: " + storageMessage(err)})
 		return
 	}
 	if entries == nil {
@@ -427,19 +429,7 @@ func (s *Server) browseDownload(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
 			return
 		}
-		target, info, err := sources.ResolveLocal(root.Path, src.Subpath, full)
-		if err != nil || info.IsDir() {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		f, err := openLocal(target)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file unavailable"})
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(target)+`"`)
-		http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
+		serveLocal(w, r, root.Path, src.Subpath, full)
 	case domain.SourceSFTP:
 		prof, ok := s.Sources.Profile(src.ProfileID)
 		if !ok {
@@ -448,7 +438,7 @@ func (s *Server) browseDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err := sources.ConnectSFTP(r.Context(), prof)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err)})
 			return
 		}
 		defer fs.Close()
@@ -464,11 +454,11 @@ func (s *Server) browseDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		rc, err := fs.Open(r.Context(), target)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + storageMessage(err)})
 			return
 		}
 		defer rc.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(target)+`"`)
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(target)}))
 		w.Header().Set("Content-Length", itoa(st.Size))
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
@@ -480,4 +470,20 @@ func joinRel(base, rel string) string {
 		return base
 	}
 	return base + "/" + rel
+}
+
+func serveLocal(w http.ResponseWriter, r *http.Request, root, sub, rel string) {
+	f, err := sources.OpenLocal(root, sub, rel)
+	if err != nil {
+		problem(w, 404, "File unavailable")
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		problem(w, 409, "Expected a file")
+		return
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(rel)}))
+	http.ServeContent(w, r, path.Base(rel), info.ModTime(), f)
 }

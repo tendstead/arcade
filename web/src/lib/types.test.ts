@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { formatSize, isSafeRelPath, kindLabel } from './types';
+import {
+  formatSize,
+  isPlausibleSha256Fingerprint,
+  isSafeRelPath,
+  kindLabel
+} from './types';
 
 describe('helpers', () => {
   it('formats sizes honestly', () => {
@@ -11,6 +16,13 @@ describe('helpers', () => {
     expect(isSafeRelPath('../escape')).toBe(false);
     expect(isSafeRelPath('/abs')).toBe(false);
     expect(isSafeRelPath('a\\b')).toBe(false);
+  });
+  it('accepts OpenSSH SHA256 fingerprints', () => {
+    const bare = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    expect(isPlausibleSha256Fingerprint(bare)).toBe(false);
+    expect(isPlausibleSha256Fingerprint(`SHA256:${bare}`)).toBe(true);
+    expect(isPlausibleSha256Fingerprint('md5:abc')).toBe(false);
+    expect(isPlausibleSha256Fingerprint('')).toBe(false);
   });
   it('labels kinds', () => {
     expect(kindLabel('image')).toBe('Mount image');

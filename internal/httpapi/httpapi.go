@@ -1,5 +1,4 @@
-// Package httpapi exposes the catalog as a JSON API. It never reads,
-// serves or executes game files; paths are validated as data only.
+// Package httpapi serves the catalog and read-only source downloads.
 package httpapi
 
 import (
@@ -7,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,8 +31,7 @@ type Server struct {
 
 func New(s store.Store) *Server { return &Server{Store: s, Access: access.New()} }
 
-func openLocal(p string) (*os.File, error) { return os.Open(p) }
-func itoa(v int64) string                  { return strconv.FormatInt(v, 10) }
+func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
 func (s *Server) catalog() *http.ServeMux {
 	mux := http.NewServeMux()
@@ -170,6 +167,10 @@ func (s *Server) deleteGame(w http.ResponseWriter, r *http.Request) {
 func (s *Server) addDistribution(w http.ResponseWriter, r *http.Request) {
 	var d domain.Distribution
 	if !decode(w, r, &d) {
+		return
+	}
+	if d.SourceID != "" {
+		problem(w, 400, "Import linked files through a source")
 		return
 	}
 	d.GameID = r.PathValue("id")

@@ -103,6 +103,12 @@ func TestSourcesScanImportDownload(t *testing.T) {
 		t.Fatalf("browse traversal %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+	url := ts.URL + "/api/sources/" + srcID
+	doJSON(t, "POST", url+"/test", "", 204)
+	doJSON(t, "PUT", url, `{"name":"Main","kind":"local","root_id":"`+rootID+`","enabled":false}`, 200)
+	doJSON(t, "POST", url+"/test", "", 409)
+	doJSON(t, "POST", url+"/import", "{}", 409)
+	doJSON(t, "GET", ts.URL+"/api/distributions/"+distID+"/download", "", 409)
 }
 
 func TestDownloadUnlinkedDistribution(t *testing.T) {
@@ -114,4 +120,41 @@ func TestDownloadUnlinkedDistribution(t *testing.T) {
 		t.Fatalf("unlinked download %d, want 409", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestProfileManagement(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	v, err := sources.OpenVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(store.NewMemory())
+	s.Sources = &sources.Config{Managed: v}
+	ts := httptest.NewServer(asAdmin(t, s))
+	defer ts.Close()
+	url := ts.URL + "/api/sources/profiles"
+	doJSON(t, "POST", url, `{"name":"Missing fingerprint"}`, 400)
+	p := doJSON(t, "POST", url, `{"name":"Test","host":"example.invalid","user":"reader","port":22,"base_path":"/archive","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`, 201)
+	if p["public_key"] == nil || len(p) != 9 {
+		t.Fatalf("unexpected public fields: %d", len(p))
+	}
+	id := p["id"].(string)
+	a := doJSON(t, "POST", ts.URL+"/api/sources", `{"name":"Archive","kind":"sftp","profile_id":"`+id+`","enabled":true}`, 201)
+	doJSON(t, "DELETE", url+"/"+id, "", 409)
+	doJSON(t, "DELETE", ts.URL+"/api/sources/"+a["id"].(string), "", 204)
+	doJSON(t, "DELETE", url+"/"+id, "", 204)
+	member := demoKey(t, s, "member")
+	for method, path := range map[string]string{"GET": "profiles", "POST": "profiles/test/test", "DELETE": "profiles/test", "PUT": "profiles/test"} {
+		r := httptest.NewRequest(method, "/api/sources/"+path, nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: member})
+		r.Header.Set("X-Arcade", "1")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatalf("member %s %d", method, w.Code)
+		}
+	}
 }

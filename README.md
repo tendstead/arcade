@@ -64,3 +64,14 @@ Pending catalog edits and preferences are stored in the browser by account. They
 Stop writes before upgrading. Keep a restricted PostgreSQL custom-format backup made with pg_dump -Fc. Restore with pg_restore --exit-on-error into a separate empty database and apply missing migrations there. Check login, membership, denials, settings and catalog totals before switching databases. Existing titles remain private after migration 006 until assigned. The Docker suite rehearses restoration from the pre-account schema with synthetic data. Database dumps contain password hashes and private catalog data. Keep them separate from game roots and back up operator-managed secrets separately.
 
 This prototype assumes a single service process. Restart after any external changes to account or grant tables. Use loopback for development. Deployment, TLS and reverse proxy review, account recovery beyond administrator resets, per-user checklist progress, and member access to hosted games remain pending.
+
+## Storage setup
+
+Use Settings → Storage as an administrator. The loopback demo provides a temporary example root with a Library subfolder. It ignores remote profiles. In PostgreSQL mode, configure only the storage you need.
+
+- For local sources, mount each game directory read-only and set `ARCADE_ALLOWED_ROOTS` to a comma-separated list of absolute paths **inside the service**. An administrator can name multiple sources under these roots. Use a relative subfolder or leave it empty for the entire root.
+- For managed SFTP, provision a dedicated persistent directory owned by the service with mode `0700` and set `ARCADE_SSH_DIR` to its absolute path. Keep it outside game roots, web builds and public assets. Its `0600` files contain unencrypted private key material. Protect the volume and its backups. Use a single service process. Existing `ARCADE_SSH_PROFILES` entries remain operator-managed.
+- Obtain the SSH server's SHA256 host fingerprint from the server administrator through a trusted channel. Enter it with the host, port, user and absolute remote directory. Install the generated public key for a dedicated read-only account restricted on the server to that directory. Use **Test connection**, then add a source. Verify any replacement fingerprint independently before updating it. Remove the corresponding authorized key on the server when retiring a profile.
+- Scans are manual. Disabling a source blocks new tests, scans, imports and file requests for that source. Active transfers are unaffected. Choose a new source for a new location. File moves are outside this batch.
+
+Test against disposable directories first. Network access from the service should be restricted to trusted storage endpoints. SFTP path checks cannot protect against a hostile server or concurrent remote file replacement.
