@@ -1,0 +1,190 @@
+// Command arcade serves the Tendstead Arcade catalog API and, when built,
+// the static web frontend from web/dist. Demo mode uses an in-memory store
+// seeded with synthetic examples only; no files are read or served.
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"arcade/internal/access"
+	"arcade/internal/domain"
+	"arcade/internal/httpapi"
+	"arcade/internal/metadata"
+	"arcade/internal/sources"
+	"arcade/internal/store"
+	"arcade/internal/webbuilds"
+	"net"
+)
+
+func main() {
+	addr := flag.String("addr", envOr("ADDR", "127.0.0.1:8080"), "listen address")
+	demo := flag.Bool("demo", false, "in-memory store with synthetic seed data")
+	flag.Parse()
+
+	ctx := context.Background()
+	var st store.Store
+	var directory *access.Directory
+	switch {
+	case *demo:
+		host, _, err := net.SplitHostPort(*addr)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("demo requires a loopback address")
+		}
+		st = store.NewMemory()
+		if err := seed(ctx, st); err != nil {
+			log.Fatal(err)
+		}
+		games, _ := st.ListGames(ctx, "")
+		settings, _ := st.GetSettings(ctx)
+		directory = access.Demo(games, settings)
+		log.Print("demo mode: in-memory store, synthetic data only")
+	case os.Getenv("DATABASE_URL") != "":
+		ps, err := store.OpenPostgres(ctx, os.Getenv("DATABASE_URL"))
+		if err != nil {
+			log.Fatalf("postgres: %v", err)
+		}
+		defer ps.Close()
+		directory, err = ps.OpenDirectory(ctx, os.Getenv("ARCADE_INITIAL_PASSWORD"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		st = ps
+	default:
+		log.Fatal("set -demo for the local prototype, or DATABASE_URL for PostgreSQL")
+	}
+
+	// Operator storage configuration (Pass 2). Default-deny when unset.
+	cfg := &sources.Config{}
+	if raw := os.Getenv("ARCADE_ALLOWED_ROOTS"); !*demo && raw != "" {
+		roots, err := sources.ParseRoots(raw)
+		if err != nil {
+			log.Fatalf("ARCADE_ALLOWED_ROOTS: %v", err)
+		}
+		cfg.Roots = roots
+		log.Printf("allowlisted roots: %d", len(roots))
+	}
+	if p := os.Getenv("ARCADE_SSH_PROFILES"); !*demo && p != "" {
+		profiles, err := sources.LoadProfiles(p)
+		if err != nil {
+			log.Fatalf("ARCADE_SSH_PROFILES: %v", err)
+		}
+		cfg.Profiles = profiles
+		log.Printf("ssh profiles: %d", len(profiles))
+	}
+
+	// Pass 3: operator-configured local web builds on a separate origin.
+	var builds *webbuilds.Config
+	if p := os.Getenv("ARCADE_WEB_BUILDS"); !*demo && p != "" {
+		b, err := webbuilds.Load(p)
+		if err != nil {
+			log.Fatalf("ARCADE_WEB_BUILDS: %v", err)
+		}
+		builds = b
+		log.Printf("web builds: %d", len(b.Builds))
+	}
+
+	mux := http.NewServeMux()
+	api := httpapi.New(st)
+	api.Access = directory
+	api.Sources = cfg
+	api.Metadata = metadata.New()
+	api.WebBuilds = builds
+	mux.Handle("/api/", api.Handler())
+	// Support opening navigation links in a new tab as well as hash navigation.
+	for _, path := range []string{"/inventory", "/settings"} {
+		mux.Handle("GET "+path, http.RedirectHandler("/#"+path, http.StatusFound))
+	}
+	if dir := filepath.Join("web", "dist"); dirExists(dir) {
+		mux.Handle("/", api.Frontend(http.FileServer(http.Dir(dir))))
+		log.Print("serving web/dist")
+	}
+	if builds != nil {
+		webAddr := envOr("ARCADE_WEB_ADDR", "127.0.0.1:8081")
+		go func() {
+			log.Printf("web builds listening on %s (isolated origin, no catalog API)", webAddr)
+			if err := http.ListenAndServe(webAddr, api.WebGamesHandler(builds.Handler())); err != nil {
+				log.Printf("web builds server stopped: %v", err)
+			}
+		}()
+	}
+	log.Printf("listening on %s", *addr)
+	log.Fatal(http.ListenAndServe(*addr, mux))
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+func dirExists(p string) bool { info, err := os.Stat(p); return err == nil && info.IsDir() }
+
+func seed(ctx context.Context, st store.Store) error {
+	type seedGame struct {
+		title, dev, genre, desc, cover string
+		year                           int
+		rating                         *float64
+		votes                          *int
+	}
+	f := func(v float64) *float64 { return &v }
+	vi := func(v int) *int { return &v }
+	games := []seedGame{
+		{"Empire Earth", "Stainless Steel Studios", "Strategy", "Synthetic demo entry. Real-time strategy classic.", "/art/empire.svg", 2000, nil, nil},
+		{"Civilization II", "MicroProse", "Strategy", "Synthetic demo entry. Turn-based strategy classic.", "/art/civ.svg", 1996, nil, nil},
+		{"Alpine Signal", "Synthetic Studio", "Adventure", "Trace a faint radio signal through the mountain passes before a storm cuts off the valley.", "/art/alpine.svg", 2021, f(8.4), vi(128)},
+		{"Orbital Drift", "Synthetic Studio", "Space", "Chart a route between scattered space stations on a dwindling fuel supply.", "/art/orbit.svg", 2022, f(7.9), vi(96)},
+		{"Neon Circuit", "Synthetic Studio", "Racing", "Race the night circuit through a city lit by neon.", "/art/neon.svg", 2020, f(8.1), vi(210)},
+		{"Tidal Depths", "Synthetic Studio", "Ocean", "Follow the tide into submerged caverns and map the ocean floor.", "/art/ocean.svg", 2019, f(7.2), vi(54)},
+		{"Pine Hollow", "Synthetic Studio", "Forest", "Follow a trail of lanterns to an abandoned lookout in the pines.", "/art/pine.svg", 2023, f(8.8), vi(173)},
+		{"Dune Relay", "Synthetic Studio", "Desert", "Carry a fragile transmitter across the desert before sunset.", "/art/dune.svg", 2018, f(6.9), vi(41)},
+	}
+	ids := map[string]string{}
+	for _, g := range games {
+		created, err := st.CreateGame(ctx, domain.Game{Title: g.title, Year: intPtr(g.year), Developer: g.dev, Genre: g.genre, Description: g.desc, CoverURL: g.cover, Rating: g.rating, VoteCount: g.votes, Tags: []string{"demo"}})
+		if err != nil {
+			return err
+		}
+		ids[g.title] = created.ID
+	}
+	add := func(title, label, kind, rel string, size *int64, checklist []string) (domain.Distribution, error) {
+		return st.AddDistribution(ctx, domain.Distribution{GameID: ids[title], Label: label, Kind: kind, RelPath: rel, SizeBytes: size, Checklist: checklist})
+	}
+	d1, err := add("Empire Earth", "Original installer", domain.KindInstaller, "Library/Empire Earth/empire-earth-setup.exe", int64Ptr(450_000_000), []string{"Run installer", "Apply patch", "Test launch"})
+	if err != nil {
+		return err
+	}
+	if _, err := add("Empire Earth", "Disc image", domain.KindImage, "Preservation/Empire Earth/disc1.iso", nil, nil); err != nil {
+		return err
+	}
+	d2, err := add("Civilization II", "Archive", domain.KindArchive, "Library/Civilization II/civ2.zip", int64Ptr(120_000_000), []string{"Extract", "Run civ2.exe"})
+	if err != nil {
+		return err
+	}
+	fictional := []struct{ title, label, kind, rel string }{
+		{"Alpine Signal", "Portable archive", domain.KindArchive, "Library/Alpine Signal/alpine-signal.zip"},
+		{"Orbital Drift", "Installer", domain.KindInstaller, "Library/Orbital Drift/orbital-drift-setup.exe"},
+		{"Neon Circuit", "Installed copy", domain.KindInstalled, "Library/Neon Circuit/game"},
+		{"Tidal Depths", "Disc image", domain.KindImage, "Preservation/Tidal Depths/disc1.iso"},
+		{"Pine Hollow", "Standalone executable", domain.KindExecutable, "Library/Pine Hollow/pine-hollow.exe"},
+		{"Dune Relay", "Directory", domain.KindDirectory, "Library/Dune Relay/game"},
+	}
+	for i, fd := range fictional {
+		if _, err := add(fd.title, fd.label, fd.kind, fd.rel, int64Ptr(int64(80_000_000+i*10_000_000)), []string{"Extract or run", "Test launch"}); err != nil {
+			return err
+		}
+	}
+	if _, err := st.AddReport(ctx, domain.Report{DistributionID: d1.ID, Platform: domain.PlatformLutris, Runtime: "Wine 9.0", Result: domain.ResultPlayable, TestedOn: time.Now().UTC().AddDate(0, -1, 0), Notes: "Launches and plays; patch applied."}); err != nil {
+		return err
+	}
+	_, err = st.AddReport(ctx, domain.Report{DistributionID: d2.ID, Platform: domain.PlatformWindows, Result: domain.ResultUntested, TestedOn: time.Now().UTC(), Notes: "Not yet tested."})
+	return err
+}
+
+func intPtr(v int) *int       { return &v }
+func int64Ptr(v int64) *int64 { return &v }

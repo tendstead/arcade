@@ -1,0 +1,16 @@
+/arcade
+/bin/
+/dist/
+web/dist/
+web/node_modules/
+web/.svelte-kit/
+*.test
+coverage.out
+.env
+.env.*
+!.env.example
+.DS_Store
+
+web/test-results/
+web/playwright-report/
+web/coverage/

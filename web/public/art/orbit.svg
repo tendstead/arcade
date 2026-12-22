@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" viewBox="0 0 480 720">
+<defs>
+<linearGradient id="sky" x2="0" y2="1">
+<stop offset="0.0" stop-color="#100a29"/>
+<stop offset="0.333" stop-color="#401867"/>
+<stop offset="0.667" stop-color="#d04e8c"/>
+<stop offset="1.0" stop-color="#301346"/>
+</linearGradient>
+<linearGradient id="planet" x2="0" y2="1">
+<stop offset="0.0" stop-color="#ffd6a2"/>
+<stop offset="0.333" stop-color="#f46796"/>
+<stop offset="0.667" stop-color="#643ca5"/>
+<stop offset="1.0" stop-color="#1e1048"/>
+</linearGradient>
+<path id="pine" d="M0 -120l-14 40 7 -3 -17 34 12 -5 -21 38 25 -8 -2 29h20l-2 -29 25 8 -21 -38 12 5 -17 -34 7 3z"/>
+<radialGradient id="shade">
+<stop offset=".5" stop-color="#060621" stop-opacity="0"/>
+<stop offset="1" stop-color="#060621" stop-opacity=".38"/>
+</radialGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h480v720H0z"/>
+<circle cx="354" cy="515" r="2" fill="#fffacb"/>
+<circle cx="4" cy="547" r="1.4" fill="#fffacb"/>
+<circle cx="221" cy="116" r="1" fill="#fffacb"/>
+<circle cx="355" cy="400" r="1" fill="#fffacb"/>
+<circle cx="285" cy="146" r="1.4" fill="#fffacb"/>
+<circle cx="405" cy="649" r="1.4" fill="#fffacb"/>
+<circle cx="177" cy="38" r="2" fill="#fffacb"/>
+<circle cx="249" cy="228" r="1.4" fill="#fffacb"/>
+<circle cx="206" cy="553" r="1" fill="#fffacb"/>
+<circle cx="277" cy="63" r="1" fill="#fffacb"/>
+<circle cx="430" cy="697" r="1" fill="#fffacb"/>
+<circle cx="150" cy="654" r="1" fill="#fffacb"/>
+<circle cx="90" cy="325" r="2" fill="#fffacb"/>
+<circle cx="39" cy="470" r="1" fill="#fffacb"/>
+<circle cx="231" cy="463" r="1.4" fill="#fffacb"/>
+<circle cx="273" cy="392" r="1" fill="#fffacb"/>
+<circle cx="259" cy="497" r="2" fill="#fffacb"/>
+<circle cx="67" cy="179" r="1.4" fill="#fffacb"/>
+<circle cx="100" cy="203" r="1" fill="#fffacb"/>
+<circle cx="323" cy="333" r="1" fill="#fffacb"/>
+<circle cx="65" cy="464" r="1.4" fill="#fffacb"/>
+<circle cx="246" cy="681" r="1" fill="#fffacb"/>
+<circle cx="220" cy="211" r="1.4" fill="#fffacb"/>
+<circle cx="243" cy="456" r="1" fill="#fffacb"/>
+<circle cx="4" cy="155" r="1" fill="#fffacb"/>
+<circle cx="162" cy="688" r="1" fill="#fffacb"/>
+<circle cx="443" cy="364" r="1" fill="#fffacb"/>
+<circle cx="287" cy="345" r="1" fill="#fffacb"/>
+<circle cx="349" cy="242" r="1.4" fill="#fffacb"/>
+<circle cx="55" cy="416" r="1" fill="#fffacb"/>
+<circle cx="369" cy="397" r="1" fill="#fffacb"/>
+<circle cx="446" cy="613" r="1" fill="#fffacb"/>
+<circle cx="101" cy="482" r="1" fill="#fffacb"/>
+<circle cx="62" cy="302" r="1" fill="#fffacb"/>
+<circle cx="87" cy="641" r="2" fill="#fffacb"/>
+<circle cx="65" cy="575" r="2" fill="#fffacb"/>
+<circle cx="105" cy="298" r="1.4" fill="#fffacb"/>
+<circle cx="57" cy="292" r="2" fill="#fffacb"/>
+<circle cx="345" cy="120" r="1" fill="#fffacb"/>
+<circle cx="200" cy="564" r="1" fill="#fffacb"/>
+<circle cx="346" cy="219" r="1" fill="#fffacb"/>
+<circle cx="419" cy="361" r="1" fill="#fffacb"/>
+<circle cx="249" cy="329" r="1" fill="#fffacb"/>
+<circle cx="170" cy="358" r="2" fill="#fffacb"/>
+<circle cx="218" cy="441" r="2" fill="#fffacb"/>
+<circle cx="280" cy="547" r="2" fill="#fffacb"/>
+<circle cx="10" cy="76" r="1" fill="#fffacb"/>
+<circle cx="70" cy="351" r="1.4" fill="#fffacb"/>
+<circle cx="375" cy="481" r="1" fill="#fffacb"/>
+<circle cx="113" cy="264" r="1" fill="#fffacb"/>
+<circle cx="245" cy="405" r="1" fill="#fffacb"/>
+<circle cx="376" cy="372" r="2" fill="#fffacb"/>
+<circle cx="189" cy="515" r="1" fill="#fffacb"/>
+<circle cx="78" cy="429" r="1" fill="#fffacb"/>
+<circle cx="333" cy="512" r="1" fill="#fffacb"/>
+<circle cx="4" cy="280" r="1" fill="#fffacb"/>
+<circle cx="382" cy="357" r="1.4" fill="#fffacb"/>
+<circle cx="478" cy="355" r="2" fill="#fffacb"/>
+<circle cx="124" cy="390" r="1.4" fill="#fffacb"/>
+<circle cx="135" cy="635" r="1" fill="#fffacb"/>
+<circle cx="91" cy="51" r="1.4" fill="#fffacb"/>
+<circle cx="21" cy="230" r="1" fill="#fffacb"/>
+<circle cx="330" cy="136" r="1" fill="#fffacb"/>
+<circle cx="165" cy="606" r="1" fill="#fffacb"/>
+<circle cx="87" cy="278" r="1" fill="#fffacb"/>
+<circle cx="111" cy="322" r="1" fill="#fffacb"/>
+<circle cx="433" cy="615" r="1.4" fill="#fffacb"/>
+<circle cx="221" cy="324" r="1" fill="#fffacb"/>
+<circle cx="425" cy="446" r="1.4" fill="#fffacb"/>
+<circle cx="292" cy="263" r="1" fill="#fffacb"/>
+<circle cx="24" cy="308" r="1.4" fill="#fffacb"/>
+<circle cx="66" cy="296" r="1" fill="#fffacb"/>
+<circle cx="61" cy="492" r="2" fill="#fffacb"/>
+<circle cx="95" cy="457" r="1" fill="#fffacb"/>
+<circle cx="257" cy="550" r="1" fill="#fffacb"/>
+<circle cx="370" cy="480" r="1" fill="#fffacb"/>
+<circle cx="152" cy="512" r="1" fill="#fffacb"/>
+<circle cx="156" cy="530" r="1" fill="#fffacb"/>
+<circle cx="389" cy="162" r="1.4" fill="#fffacb"/>
+<circle cx="1" cy="319" r="1" fill="#fffacb"/>
+<circle cx="138" cy="541" r="2" fill="#fffacb"/>
+<circle cx="468" cy="568" r="1" fill="#fffacb"/>
+<circle cx="441" cy="618" r="1" fill="#fffacb"/>
+<circle cx="19" cy="574" r="1" fill="#fffacb"/>
+<circle cx="315" cy="390" r="166" fill="url(#planet)"/>
+<circle cx="74" cy="303" r="34" fill="url(#planet)"/>
+<g transform="translate(315 390) rotate(-23)">
+<ellipse rx="293" ry="48" stroke="#fba987" stroke-width="8" fill="none"/>
+<ellipse rx="315" ry="54" stroke="#fff1d2" stroke-width="2" fill="none"/>
+</g>
+<path fill="#8a59dc" d="M-40 720L163 446 197 459 66 720Z" />
+<path fill="#75edff" d="M-36 720L166 448 180 456 10 720Z" />
+<g transform="translate(213 398) rotate(34)">
+<path fill="#fbebdf" d="M0 -113L29 -8 91 58 26 45 13 61H-13L-26 45 -91 58 -29 -8Z" />
+<path fill="#9779cd" d="M0 -113L-7 32 -72 51 -23 24Z" />
+<path fill="#110c36" d="M0 -69L12 -18 0 -7 -12 -18Z" />
+<path fill="#372957" d="M-37 33H37V50H-37Z" />
+<path d="M-23 49H23" fill="none" stroke="#69feff" stroke-width="8"/>
+</g>
+<path fill="url(#shade)" d="M0 0h480v720H0z" />
+<g transform="translate(240 94) skewX(-8)">
+<g font-family="sans-serif" text-anchor="middle" font-weight="900">
+<text x="0" y="0" fill="#9bdeff" font-size="28" letter-spacing="9">ORBITAL</text>
+<text x="0" y="83" fill="#fff4d8" font-size="83" letter-spacing="-2" textLength="378" lengthAdjust="spacingAndGlyphs">DRIFT</text>
+</g>
+</g>
+</svg>

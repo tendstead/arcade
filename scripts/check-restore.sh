@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs only in the disposable PostgreSQL check container.
+set -eu
+cd /docker-entrypoint-initdb.d
+createdb -U "$POSTGRES_USER" legacy_catalog
+createdb -U "$POSTGRES_USER" restored_catalog
+for migration in 00[1-5]_*.sql; do
+  psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d legacy_catalog -f "$migration"
+done
+psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d legacy_catalog <<'SQL'
+INSERT INTO games(id,title,created_at,updated_at) VALUES('sample','Preserved',now(),now());
+INSERT INTO settings (id, default_platform) VALUES(1, 'windows');
+SQL
+pg_dump -U "$POSTGRES_USER" -Fc -f /tmp/before-access.dump legacy_catalog
+pg_restore --exit-on-error -U "$POSTGRES_USER" -d restored_catalog /tmp/before-access.dump
+for db in legacy_catalog restored_catalog; do
+  psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$db" <<'SQL'
+\i 006_access.sql
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT FROM games WHERE title='Preserved') OR EXISTS (SELECT FROM collection_games)
+   OR EXISTS (SELECT FROM accounts) OR NOT EXISTS (SELECT FROM settings WHERE id=1 AND default_platform='windows')
+ THEN RAISE EXCEPTION 'catalog or privacy changed'; END IF;
+END $$;
+SQL
+done
+echo 'Legacy migration and backup restore passed'

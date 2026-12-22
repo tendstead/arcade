@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+import { formatSize, isSafeRelPath, kindLabel } from './types';
+
+describe('helpers', () => {
+  it('formats sizes honestly', () => {
+    expect(formatSize(undefined)).toBe('Size unknown');
+    expect(formatSize(4_500_000_000)).toContain('GB');
+  });
+  it('validates relative paths', () => {
+    expect(isSafeRelPath('Library/Game/setup.exe')).toBe(true);
+    expect(isSafeRelPath('../escape')).toBe(false);
+    expect(isSafeRelPath('/abs')).toBe(false);
+    expect(isSafeRelPath('a\\b')).toBe(false);
+  });
+  it('labels kinds', () => {
+    expect(kindLabel('image')).toBe('Mount image');
+    expect(kindLabel('nope')).toBe('Unknown');
+  });
+});
+import { isSafeGuideURL, platformLabel } from './types';
+describe('guide urls', () => {
+  it('allows only credential-free http(s)', () => {
+    expect(isSafeGuideURL('https://example.test/x')).toBe(true);
+    expect(isSafeGuideURL('javascript:alert(1)')).toBe(false);
+    expect(isSafeGuideURL('https://user:pass@example.test/')).toBe(false);
+  });
+  it('labels platforms', () => {
+    expect(platformLabel('linux')).toBe('Linux');
+    expect(platformLabel('proton')).toBe('Proton');
+  });
+});

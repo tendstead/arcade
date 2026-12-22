@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" viewBox="0 0 480 720">
+<defs>
+<linearGradient id="sky" x2="0" y2="1">
+<stop offset="0.0" stop-color="#4d254a"/>
+<stop offset="0.333" stop-color="#de4243"/>
+<stop offset="0.667" stop-color="#ff9c43"/>
+<stop offset="1.0" stop-color="#612b48"/>
+</linearGradient>
+<path id="pine" d="M0 -120l-14 40 7 -3 -17 34 12 -5 -21 38 25 -8 -2 29h20l-2 -29 25 8 -21 -38 12 5 -17 -34 7 3z"/>
+<radialGradient id="shade">
+<stop offset=".5" stop-color="#060621" stop-opacity="0"/>
+<stop offset="1" stop-color="#060621" stop-opacity=".38"/>
+</radialGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h480v720H0z"/>
+<circle cx="316" cy="320" r="104" fill="#ffd973"/>
+<circle cx="133" cy="248" r="32" fill="#f3c896"/>
+<path fill="#ffcb72" d="M388 285l133 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M395 289l145 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M264 337l151 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M193 383l99 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M382 281l95 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M104 379l119 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M353 375l145 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M77 359l89 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffcb72" d="M265 344l121 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#b54838" d="M-10 760 -10 406 31 430 73 469 115 445 156 467 198 414 240 415 281 417 323 429 365 460 406 447 448 463 490 473 490 760Z" />
+<path fill="#73344a" d="M0 469L38 441 61 397 89 381 95 310 109 297 122 313 139 310 154 384 177 392 220 488 0 522Z" />
+<path fill="#eb6e32" d="M0 528Q155 353 480 499V720H0Z" />
+<path fill="#ffb657" d="M0 553Q274 359 480 520L480 721H0Z" />
+<path fill="#a73537" d="M0 555Q142 501 264 522T480 484V720H0Z" />
+<path fill="#49233b" d="M394 493q-81 -99 -42 -184l-6 -15q-59 94 17 207Z M388 493q-25 -60 24 -167l11 -2q-47 134 -12 168Z" />
+<path fill="#471e35" d="M0 660Q251 583 480 544V720H0Z" />
+<path fill="#f15632" d="M79 720Q201 605 321 542Q222 614 193 720Z" />
+<g transform="translate(206 580) rotate(-12)">
+<path fill="#281833" d="M-56 -2l13 -26h28l19 11 43 2 11 13v13h-114Z" />
+<circle cx="-37" cy="10" r="14" fill="#1b1429"/>
+<circle cx="26" cy="10" r="14" fill="#1b1429"/>
+<path d="M-41 -21v-49" fill="none" stroke="#281833" stroke-width="3"/>
+<path fill="#feae3e" d="M-40 -69h27l-28 15Z" />
+<path d="M-12 -10h51" fill="none" stroke="#ffa333" stroke-width="4"/>
+</g>
+<path fill="url(#shade)" d="M0 0h480v720H0z" />
+<g transform="translate(240 94) skewX(0)">
+<g font-family="sans-serif" text-anchor="middle" font-weight="900">
+<text x="0" y="0" fill="#ffd980" font-size="28" letter-spacing="9">DUNE</text>
+<text x="0" y="83" fill="#fff4d8" font-size="83" letter-spacing="-2" textLength="378" lengthAdjust="spacingAndGlyphs">RELAY</text>
+</g>
+</g>
+</svg>

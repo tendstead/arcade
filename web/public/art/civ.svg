@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" viewBox="0 0 480 720">
+<defs>
+<linearGradient id="sky" x2="0" y2="1">
+<stop offset="0.0" stop-color="#371e3b"/>
+<stop offset="0.333" stop-color="#bd5345"/>
+<stop offset="0.667" stop-color="#ffbd49"/>
+<stop offset="1.0" stop-color="#9b344b"/>
+</linearGradient>
+<linearGradient id="water" x2="0" y2="1">
+<stop offset="0.0" stop-color="#cd7643"/>
+<stop offset="1.0" stop-color="#452342"/>
+</linearGradient>
+<path id="pine" d="M0 -120l-14 40 7 -3 -17 34 12 -5 -21 38 25 -8 -2 29h20l-2 -29 25 8 -21 -38 12 5 -17 -34 7 3z"/>
+<radialGradient id="shade">
+<stop offset=".5" stop-color="#060621" stop-opacity="0"/>
+<stop offset="1" stop-color="#060621" stop-opacity=".38"/>
+</radialGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h480v720H0z"/>
+<circle cx="235" cy="365" r="136" fill="#ffe7a7"/>
+<path fill="#ffc876" d="M372 364l153 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M151 299l91 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M356 392l88 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M-4 401l154 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M379 390l80 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M-7 330l80 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M36 340l110 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M-6 308l130 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<path fill="#ffc876" d="M164 388l102 -4 30 3 -14 3 48 1 -115 2z" opacity=".24"/>
+<g transform="translate(387 245) scale(1)">
+<path fill="#503448" d="M-14 -5Q-4 -5 0 0Q5 -6 15 -6Q6 -4 0 4Q-4 -2 -14 -5" />
+</g>
+<g transform="translate(389 283) scale(0.7)">
+<path fill="#503448" d="M-14 -5Q-4 -5 0 0Q5 -6 15 -6Q6 -4 0 4Q-4 -2 -14 -5" />
+</g>
+<g transform="translate(328 245) scale(0.5)">
+<path fill="#503448" d="M-14 -5Q-4 -5 0 0Q5 -6 15 -6Q6 -4 0 4Q-4 -2 -14 -5" />
+</g>
+<g transform="translate(283 257) scale(0.5)">
+<path fill="#503448" d="M-14 -5Q-4 -5 0 0Q5 -6 15 -6Q6 -4 0 4Q-4 -2 -14 -5" />
+</g>
+<g transform="translate(287 265) scale(0.5)">
+<path fill="#503448" d="M-14 -5Q-4 -5 0 0Q5 -6 15 -6Q6 -4 0 4Q-4 -2 -14 -5" />
+</g>
+<path fill="#c37552" d="M-10 760 -10 462 31 481 73 485 115 435 156 456 198 442 240 456 281 451 323 457 365 438 406 483 448 487 490 454 490 760Z" />
+<path fill="#843e37" d="M-60 497L144 310 319 497Z" />
+<path fill="#ffba50" d="M-60 497L144 310 112 497Z" />
+<path fill="#653340" d="M112 507L317 355 520 507Z" />
+<path fill="#e38d37" d="M112 507L317 355 283 507Z" />
+<path fill="url(#water)" d="M0 486h480v240H0z" />
+<path fill="#ffbd5b" d="M191 498h81l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M234 511h63l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M240 524h24l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M235 537h96l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M174 550h53l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M237 563h22l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M234 576h43l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M190 589h74l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M192 602h32l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M190 615h90l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M197 628h66l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M233 641h32l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M225 654h106l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M228 667h68l-34 4h-50Z" />
+<path fill="#ffbd5b" d="M235 680h74l-34 4h-50Z" />
+<path fill="#392942" d="M84 570h118l-18 14h-75zM138 563l4 -112 40 101zM130 560l-21 -10 26 -68z" />
+<path fill="#211e38" d="M0 186l84 8 4 14 -14 9 -3 42 -10 6 6 265 15 3 4 34 27 4 10 29 32 6 7 125H0Z M480 222l-58 5 -7 18 11 8v62l11 6 -5 231h-21l-5 24h-32l-9 24h-44l-12 37 -56 57v30h227Z" />
+<path d="M2 252H72M3 233H72M4 540H73M426 272h54M426 286h54" fill="none" stroke="#b66a40" stroke-width="5"/>
+<path fill="url(#shade)" d="M0 0h480v720H0z" />
+<g transform="translate(240 94) skewX(0)">
+<g font-family="serif" text-anchor="middle" font-weight="900">
+<text x="0" y="0" fill="#ffdf90" font-size="28" letter-spacing="9">CIVILIZATION</text>
+<text x="0" y="70" fill="#fff4d8" font-size="70" letter-spacing="-2" textLength="94" lengthAdjust="spacingAndGlyphs">II</text>
+</g>
+</g>
+</svg>

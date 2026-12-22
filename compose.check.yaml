@@ -1,0 +1,31 @@
+services:
+  db:
+    build:
+      context: .
+      dockerfile: Dockerfile.check
+      target: database
+    tmpfs:
+      - /var/lib/postgresql
+    environment:
+      POSTGRES_DB: arcade_test
+      POSTGRES_PASSWORD: ${ARCADE_TEST_PASSWORD:?run make check}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "arcade_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.check
+      target: browser
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CI: "1"
+      DATABASE_URL: postgres://postgres:${ARCADE_TEST_PASSWORD:?run make check}@db/arcade_test?sslmode=disable
+    shm_size: 1gb
+networks:
+  default:
+    internal: true

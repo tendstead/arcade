@@ -1,0 +1,811 @@
+<script lang="ts">
+  import { AppShell } from '@tendstead/ui';
+  import '@tendstead/ui/theme.css';
+  import { api, bindAccount } from './lib/api';
+  import {
+    formatSize,
+    isSafeArtworkURL,
+    isSafeGuideURL,
+    isSafeWebURL,
+    kindLabel,
+    platformLabel,
+    type Distribution,
+    type Game,
+    type GameDetail,
+    type Settings,
+    type WebBuild
+  } from './lib/types';
+  import { createSyncer, type SyncStatus } from './lib/sync';
+  import { untrack } from 'svelte';
+  import type { Account, ThemePref } from './lib/types';
+
+  let { account }: { account: Account } = $props();
+  const isAdmin = $derived(account.role === 'admin');
+  const canEdit = $derived(
+    account.role === 'admin' || account.role === 'curator'
+  );
+  const canCreate = $derived(isAdmin);
+  import GameForm from './components/GameForm.svelte';
+  import DistributionForm from './components/DistributionForm.svelte';
+  import ReportForm from './components/ReportForm.svelte';
+  import InventoryView from './components/InventoryView.svelte';
+  import SettingsView from './components/SettingsView.svelte';
+  import BrowsePanel from './components/BrowsePanel.svelte';
+  import MetadataModal from './components/MetadataModal.svelte';
+  import GameCard from './components/GameCard.svelte';
+  import { onMount } from 'svelte';
+
+  type Route =
+    | { name: 'library' }
+    | { name: 'inventory' }
+    | { name: 'game'; id: string; dist?: string }
+    | { name: 'settings' };
+  function parseHash(): Route {
+    const h = location.hash.replace(/^#/, '') || '/';
+    const [pathPart, queryPart] = h.split('?');
+    if (pathPart.startsWith('/games/')) {
+      const params = new URLSearchParams(queryPart ?? '');
+      return {
+        name: 'game',
+        id: decodeURIComponent(pathPart.slice(7)),
+        dist: params.get('dist') ?? undefined
+      };
+    }
+    if (pathPart === '/inventory') return { name: 'inventory' };
+    if (pathPart === '/settings') return { name: 'settings' };
+    return { name: 'library' };
+  }
+  function navigate(hash: string) {
+    if (location.hash !== hash) location.hash = hash;
+  }
+
+  let route = $state<Route>(parseHash());
+  let games = $state<Game[]>([]);
+  let detail = $state<GameDetail | null>(null);
+  let settings = $state<Settings>({
+    preferred_platforms: ['linux', 'windows'],
+    show_untested_first: false
+  });
+  let query = $state('');
+  let error = $state('');
+  let highlightDist = $state('');
+  let activeTab = $state<
+    'overview' | 'installation' | 'files' | 'compatibility' | 'history'
+  >('overview');
+  let gameForm = $state<{ game: Game | null } | null>(null);
+  let distForm = $state<{ dist: Distribution | null } | null>(null);
+  let reportFor = $state<{ id: string; label: string } | null>(null);
+  let browseFor = $state<string | null>(null);
+  let metadataFor = $state<Game | null>(null);
+  let webBuilds = $state<WebBuild[]>([]);
+  const webEnabled = $derived(!!settings.web_games_enabled);
+  $effect(() => {
+    if (!webEnabled || !isAdmin) {
+      webBuilds = [];
+      return;
+    }
+    api
+      .listWebBuilds()
+      .then((b) => (webBuilds = b))
+      .catch(() => (webBuilds = []));
+  });
+  const webAddr = $derived(
+    import.meta.env.VITE_WEB_ADDR ?? 'http://127.0.0.1:8081'
+  );
+  let displayName = $state(untrack(() => account.profile.display_name));
+  let themePref = $state<ThemePref>(untrack(() => account.profile.theme));
+  let dark = $state(false);
+  const options = { accountId: untrack(() => account.id), debounceMs: 600 };
+  const syncer = createSyncer(options);
+  bindAccount(options.accountId);
+  function applyTheme() {
+    const effective =
+      themePref === 'system'
+        ? matchMedia('(prefers-color-scheme: dark)').matches
+        : themePref === 'dark';
+    dark = effective;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }
+  $effect(() => {
+    applyTheme();
+  });
+  async function persistTheme(pref: ThemePref) {
+    themePref = pref;
+    applyTheme();
+    try {
+      const current =
+        syncer.restoreDraft<Settings>('settings') ?? (await api.getSettings());
+      syncer.schedule('settings', { ...current, theme: pref }, (p) =>
+        api.updateSettings(p as Settings)
+      );
+    } catch {
+      /* theme still applies locally; Settings can retry */
+    }
+  }
+  async function signOut() {
+    try {
+      await syncer.retryAll();
+      await api.logout();
+    } catch {
+      error = 'Sign out failed. Reconnect and try again.';
+      return;
+    }
+    history.replaceState(null, '', '/');
+    location.reload();
+  }
+  let syncStatus = $state<SyncStatus>('synced');
+  let syncError = $state('');
+  onMount(() =>
+    syncer.subscribe(() => {
+      syncStatus = syncer.status;
+      syncError = syncer.lastError;
+    })
+  );
+
+  async function finishEdit(key: string) {
+    const id = detail?.game.id;
+    await syncer.flush(key);
+    if (
+      syncer.status === 'synced' &&
+      id &&
+      route.name === 'game' &&
+      route.id === id
+    )
+      await loadDetail(id);
+  }
+
+  let searchNumber = 0;
+  async function loadLibrary() {
+    try {
+      const current = ++searchNumber;
+      const matches = await api.listGames(query);
+      if (current === searchNumber) games = matches;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load';
+    }
+  }
+  async function loadDetail(id: string) {
+    try {
+      const next = await api.getGame(id);
+      if (route.name === 'game' && route.id === id) detail = next;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load';
+      detail = null;
+    }
+  }
+  async function loadSettings() {
+    try {
+      settings = await api.getSettings();
+      if (settings.theme) themePref = settings.theme;
+      displayName = settings.display_name ?? '';
+    } catch {
+      /* defaults stay */
+    }
+  }
+  async function applyRoute() {
+    error = '';
+    if (route.name === 'library') {
+      detail = null;
+      await Promise.all([loadLibrary(), loadSettings()]);
+    } else if (route.name === 'game') {
+      highlightDist = route.dist ?? '';
+      activeTab = route.dist ? 'files' : 'overview';
+      await Promise.all([loadDetail(route.id), loadSettings()]);
+    } else if (route.name === 'inventory') {
+      await loadSettings();
+    }
+  }
+  onMount(() => {
+    applyTheme();
+    const onHash = async () => {
+      gameForm = null;
+      distForm = null;
+      reportFor = null;
+      metadataFor = null;
+      if (route.name === 'settings') await syncer.retryAll();
+      window.scrollTo(0, 0);
+      route = parseHash();
+      void applyRoute();
+    };
+    const reconnect = async () => {
+      await syncer.retryAll();
+      if (syncer.status === 'synced') await applyRoute();
+    };
+    addEventListener('online', reconnect);
+    addEventListener('hashchange', onHash);
+    void syncer
+      .resume((key, payload) => {
+        const [kind, id] = key.split(':');
+        if (kind === 'game') return api.updateGame(id, payload as Game);
+        if (kind === 'dist')
+          return api.updateDistribution(id, payload as Distribution);
+        return api.updateSettings(payload as Settings);
+      })
+      .then(applyRoute);
+    return () => {
+      removeEventListener('hashchange', onHash);
+      removeEventListener('online', reconnect);
+    };
+  });
+  function discardFailed() {
+    if (
+      !confirm(
+        'Discard failed local edits and reload the latest server values?'
+      )
+    )
+      return;
+    syncer.discardFailed();
+    location.reload();
+  }
+  let searchTimer: ReturnType<typeof setTimeout>;
+  function onSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void loadLibrary(), 250);
+  }
+  function switchTab(event: KeyboardEvent, index: number) {
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    activeTab = tabs[next][0];
+    document.getElementById('tab-' + activeTab)?.focus();
+  }
+  function toggleTheme() {
+    void persistTheme(dark ? 'light' : 'dark');
+  }
+  async function removeGame(id: string) {
+    if (
+      !confirm(
+        'Remove this catalog entry? Source files on disk are never touched.'
+      )
+    )
+      return;
+    await api.deleteGame(id);
+    navigate('#/');
+    await loadLibrary();
+  }
+  async function removeDist(id: string) {
+    if (
+      !confirm(
+        'Remove this distribution from the catalog? The source file is never touched.'
+      )
+    )
+      return;
+    await api.deleteDistribution(id);
+    if (detail) await loadDetail(detail.game.id);
+  }
+  function toggleStep(distId: string, index: number) {
+    if (!detail) return;
+    const d = detail.distributions.find((x) => x.id === distId);
+    if (!d) return;
+    const done = [...(d.checklist_done ?? [])];
+    while (done.length < (d.checklist?.length ?? 0)) done.push(false);
+    done[index] = !done[index];
+    const payload = { ...d, checklist_done: done };
+    syncer.schedule(`dist:${distId}`, payload, (p) =>
+      api.updateDistribution(distId, p as Distribution)
+    );
+    detail = {
+      ...detail,
+      distributions: detail.distributions.map((x) =>
+        x.id === distId ? { ...x, checklist_done: done } : x
+      )
+    };
+  }
+  const pathname = $derived(
+    route.name === 'game'
+      ? '/'
+      : route.name === 'inventory'
+        ? '/inventory'
+        : route.name === 'settings'
+          ? '/settings'
+          : '/'
+  );
+  // Path destinations (no hash): AppShell strips fragments when computing
+  // active paths, so onNavigate maps the path back to a hash route.
+  const destinations = [
+    { id: 'library', label: 'Library', href: '/', match: 'exact' as const },
+    {
+      id: 'inventory',
+      label: 'Inventory',
+      href: '/inventory',
+      match: 'exact' as const
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      href: '/settings',
+      match: 'exact' as const
+    }
+  ];
+  const pageTitle = $derived(
+    route.name === 'game'
+      ? (detail?.game.title ?? 'Game')
+      : route.name === 'inventory'
+        ? 'Inventory'
+        : route.name === 'settings'
+          ? 'Settings'
+          : 'Library'
+  );
+  const statusLabel = $derived(
+    {
+      synced: 'Synced',
+      saving: 'Saving…',
+      offline: 'Offline — changes kept locally',
+      attention: 'Needs attention'
+    }[syncStatus]
+  );
+  const tabs = [
+    ['overview', 'Overview'],
+    ['installation', 'Installation'],
+    ['files', 'Files'],
+    ['compatibility', 'Compatibility'],
+    ['history', 'History']
+  ] as const;
+</script>
+
+{#snippet identity()}
+  <div class="account-line">
+    <span class="avatar" aria-hidden="true">
+      {account.username.slice(0, 1).toUpperCase()}
+    </span>
+    <div>
+      <strong>{displayName || account.username}</strong><small>
+        {account.role}
+      </small>
+    </div>
+    <button type="button" onclick={() => void signOut()}>Sign out</button>
+  </div>
+{/snippet}
+<AppShell
+  account={identity}
+  brand="Arcade"
+  appLabel="tendstead"
+  {pageTitle}
+  {pathname}
+  {destinations}
+  mobilePrimaryIds={['library', 'inventory', 'settings']}
+  primaryAction={route.name === 'library' && canCreate
+    ? {
+        id: 'add',
+        label: 'Add game',
+        onclick: () => (gameForm = { game: null })
+      }
+    : undefined}
+  onNavigate={(event, dest) => {
+    event.preventDefault();
+    navigate(`#${dest.href}`);
+  }}
+>
+  {#snippet pageActions()}
+    <span
+      class="sync-status"
+      role="status"
+      aria-live="polite"
+      data-status={syncStatus}
+    >
+      {statusLabel}{#if syncStatus === 'attention' && syncError}: {syncError}{/if}
+    </span>
+    {#if syncStatus === 'attention' || syncStatus === 'offline'}<button
+        type="button"
+        onclick={() => void syncer.retryAll()}
+      >
+        Retry sync
+      </button>{/if}
+    {#if syncStatus === 'attention'}<button
+        type="button"
+        onclick={discardFailed}
+      >
+        Discard failed edits
+      </button>{/if}
+    <button
+      type="button"
+      class="icon-btn"
+      onclick={toggleTheme}
+      aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+      aria-pressed={dark}
+    >
+      {#if dark}<svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="4" /><path
+            d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+          />
+        </svg>
+      {:else}<svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          aria-hidden="true"
+        >
+          <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />
+        </svg>{/if}
+    </button>
+  {/snippet}
+
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  {#if route.name === 'library'}
+    <div class="toolbar library-tools" role="search">
+      <label class="grow">
+        <input
+          type="search"
+          bind:value={query}
+          oninput={onSearch}
+          placeholder="Search your library…"
+          aria-label="Search games"
+        />
+      </label>
+      <span class="muted">
+        {games.length}
+        {games.length === 1 ? 'game' : 'games'}
+      </span>
+    </div>
+    {#if games.length === 0}
+      <div class="empty">
+        <h2>No games found</h2>
+        <p>
+          {query
+            ? 'Try another title or clear the search.'
+            : canCreate
+              ? 'Choose Add game to start your library.'
+              : 'No games are available to you yet.'}
+        </p>
+      </div>
+    {:else}
+      <div class="cover-grid">
+        {#each games as g (g.id)}
+          <GameCard
+            status={g.compatibility}
+            title={g.title}
+            year={g.year}
+            coverUrl={g.cover_url}
+            rating={g.rating}
+            voteCount={g.vote_count}
+            onclick={() => navigate(`#/games/${g.id}`)}
+          />
+        {/each}
+      </div>
+    {/if}
+  {:else if route.name === 'inventory'}
+    <InventoryView
+      showUntestedFirst={settings.show_untested_first}
+      onOpenGame={(id, distId) =>
+        navigate(`#/games/${id}?dist=${encodeURIComponent(distId)}`)}
+    />
+  {:else if route.name === 'settings'}
+    <SettingsView
+      onNameChange={(name) => (displayName = name)}
+      {syncer}
+      {account}
+      onThemeChange={(t) => (themePref = t)}
+    />
+  {:else if detail}
+    <button type="button" onclick={() => navigate('#/')}>
+      ← Back to library
+    </button>
+    <header class="banner">
+      {#if detail.game.cover_url && isSafeArtworkURL(detail.game.cover_url)}
+        <img class="scene" src={detail.game.cover_url} alt="" /><img
+          class="banner-cover"
+          src={detail.game.cover_url}
+          alt=""
+        />
+      {:else}
+        <span class="banner-fallback" aria-hidden="true">
+          {detail.game.title.slice(0, 1).toUpperCase()}
+        </span>
+      {/if}
+      <div>
+        <h2>{detail.game.title}</h2>
+        <p class="muted">
+          {detail.game.year ?? 'Year unknown'}{detail.game.genre
+            ? ` · ${detail.game.genre}`
+            : ''}{detail.game.developer
+            ? ` · ${detail.game.developer}`
+            : ''}{detail.game.publisher ? ` · ${detail.game.publisher}` : ''}
+        </p>
+        {#if detail.game.rating !== undefined}<p>
+            ★ {detail.game.rating.toFixed(
+              1
+            )}{#if detail.game.vote_count !== undefined}
+              · {detail.game.vote_count} votes{/if}
+          </p>{/if}
+        {#if canEdit || canCreate}<nav
+            class="action-group"
+            aria-label="Game actions"
+          >
+            {#if canEdit}<button
+                type="button"
+                onclick={() => (gameForm = { game: detail!.game })}
+              >
+                Edit game
+              </button>{/if}
+            {#if canCreate}<button
+                type="button"
+                onclick={() => (distForm = { dist: null })}
+              >
+                Add distribution
+              </button>{/if}
+            {#if canCreate}<button
+                type="button"
+                onclick={() => (metadataFor = detail!.game)}
+              >
+                Find metadata
+              </button>{/if}
+          </nav>{/if}
+      </div>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="Game sections">
+      {#each tabs as [id, label], index (id)}
+        <button
+          type="button"
+          role="tab"
+          id="tab-{id}"
+          tabindex={activeTab === id ? 0 : -1}
+          onkeydown={(event) => switchTab(event, index)}
+          aria-selected={activeTab === id}
+          class={{ selected: activeTab === id }}
+          onclick={() => (activeTab = id)}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+
+    {#if activeTab === 'overview'}
+      <section aria-label="Overview">
+        {#if detail.game.description}<p>{detail.game.description}</p>{/if}
+        {#each detail.game.tags ?? [] as t, i (i)}<span class="badge">
+            {t}
+          </span>{/each}
+        {#if !detail.game.description}<p class="muted">
+            No description yet. Use Find metadata or Edit game to add one.
+          </p>{/if}
+      </section>
+    {:else if activeTab === 'installation'}
+      <section aria-label="Installation">
+        {#if detail.distributions.length === 0}<div class="empty">
+            <p>No distributions yet.</p>
+          </div>{/if}
+        {#each detail.distributions as d (d.id)}
+          <section class="panel" aria-label={`Installation for ${d.label}`}>
+            <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
+            <p>
+              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
+                ? ` · v${d.version}`
+                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
+            </p>
+            {#if d.checklist?.length}
+              <fieldset class="guide">
+                <legend>Install / run steps</legend>
+                {#each d.checklist as step, i (i)}<label class="check">
+                    <input
+                      type="checkbox"
+                      checked={d.checklist_done?.[i] ?? false}
+                      disabled={!canEdit}
+                      onchange={() => toggleStep(d.id, i)}
+                    />
+                    {step}
+                  </label>{/each}
+              </fieldset>
+            {/if}
+            {#if d.known_issues}<p>
+                <strong>Known issues:</strong>
+                {d.known_issues}
+              </p>{/if}
+            {#if d.compatibility_notes}<p>
+                <strong>Compatibility:</strong>
+                {d.compatibility_notes}
+              </p>{/if}
+            {#if d.patch_notes}<p>
+                <strong>Patch:</strong>
+                {d.patch_notes}
+              </p>{/if}
+            {#if d.mod_notes}<p><strong>Mods:</strong> {d.mod_notes}</p>{/if}
+            {#if d.links?.length}<ul class="links">
+                {#each d.links as l, i (i)}{#if isSafeGuideURL(l.url)}<li>
+                      <a href={l.url} target="_blank" rel="noopener noreferrer">
+                        {l.label} ↗
+                      </a>
+                    </li>{/if}{/each}
+              </ul>{/if}
+            {#if d.notes}<p>{d.notes}</p>{/if}
+          </section>
+        {/each}
+      </section>
+    {:else if activeTab === 'files'}
+      <section aria-label="Files">
+        {#if detail.distributions.length === 0}<div class="empty">
+            <p>No distributions yet.</p>
+          </div>{/if}
+        {#each detail.distributions as d (d.id)}
+          <section
+            class={['panel', { highlight: highlightDist === d.id }]}
+            id="dist-{d.id}"
+            aria-label={d.label}
+          >
+            <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
+            <p>
+              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
+                ? ` · v${d.version}`
+                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
+            </p>
+            {#if webEnabled && isAdmin && d.web_url && isSafeWebURL(d.web_url)}<p>
+                <a href={d.web_url} target="_blank" rel="noopener noreferrer">
+                  Open external game link ↗
+                </a>
+                <span class="muted">
+                  (external site — not local or offline)
+                </span>
+              </p>{/if}
+            {#if webEnabled && isAdmin && d.web_build_id}<p>
+                <a
+                  class="btn"
+                  href={`${webAddr}/${d.web_build_id}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Play local web build{webBuilds.find(
+                    (b) => b.id === d.web_build_id
+                  )
+                    ? ` — ${webBuilds.find((b) => b.id === d.web_build_id)!.name}`
+                    : ''}
+                </a> <span class="muted">(isolated origin, single-player)</span>
+              </p>{/if}
+            {#if d.source_id}
+              <nav class="action-group" aria-label="Download for {d.label}">
+                {#if d.kind === 'directory'}<button
+                    type="button"
+                    onclick={() =>
+                      (browseFor = browseFor === d.id ? null : d.id)}
+                  >
+                    {browseFor === d.id
+                      ? 'Hide files'
+                      : 'Browse files & download'}
+                  </button>
+                {:else}<a class="btn" href={api.downloadUrl(d.id)} download>
+                    Download file
+                  </a>{/if}
+              </nav>
+              {#if browseFor === d.id}<BrowsePanel distId={d.id} />{/if}
+            {/if}
+            <nav class="action-group" aria-label="Actions for {d.label}">
+              {#if canEdit}<button
+                  type="button"
+                  onclick={() => (distForm = { dist: d })}
+                >
+                  Edit distribution &amp; guide
+                </button>{/if}
+              <button
+                type="button"
+                onclick={() => (reportFor = { id: d.id, label: d.label })}
+              >
+                Add compatibility report
+              </button>
+            </nav>
+            {#if canCreate}<div class="danger-zone">
+                <button
+                  type="button"
+                  class="danger"
+                  onclick={() => removeDist(d.id)}
+                >
+                  Remove distribution
+                </button>
+              </div>{/if}
+          </section>
+        {/each}
+      </section>
+    {:else if activeTab === 'compatibility'}
+      <section aria-label="Compatibility">
+        {#if detail.reports.length === 0}<p class="muted">
+            No reports yet — every distribution is untested until you record
+            one.
+          </p>{/if}
+        {#each detail.reports as r (r.id)}
+          <p>
+            <span class="badge">{r.result}</span>
+            <strong>{platformLabel(r.platform)}</strong>{r.runtime
+              ? ` · ${r.runtime}`
+              : ''} · {new Date(r.tested_on).toLocaleDateString()} — {r.notes ??
+              ''}
+          </p>
+        {/each}
+        {#each detail.distributions as d (d.id)}
+          <button
+            type="button"
+            onclick={() => (reportFor = { id: d.id, label: d.label })}
+          >
+            Add report for {d.label}
+          </button>
+        {/each}
+      </section>
+    {:else if activeTab === 'history'}
+      <section aria-label="History">
+        <p>
+          Catalogued: {new Date(detail.game.created_at).toLocaleDateString()} · Updated:
+          {new Date(detail.game.updated_at).toLocaleDateString()}
+        </p>
+        {#each detail.distributions as d (d.id)}<p>
+            {d.label} — added {new Date(d.created_at).toLocaleDateString()}
+          </p>{/each}
+        {#each detail.reports as r (r.id)}<p>
+            Compatibility report ({r.result}) — {new Date(
+              r.tested_on
+            ).toLocaleDateString()}
+          </p>{/each}
+      </section>
+    {/if}
+    {#if canCreate}<div class="danger-zone">
+        <h3>Danger zone</h3>
+        <p class="muted">Removing an entry never touches source files.</p>
+        <button
+          type="button"
+          class="danger"
+          onclick={() => removeGame(detail!.game.id)}
+        >
+          Remove catalog entry
+        </button>
+      </div>{/if}
+  {/if}
+</AppShell>
+
+{#if gameForm}<GameForm
+    game={gameForm.game}
+    {syncer}
+    onclose={() => {
+      const id = gameForm?.game?.id;
+      gameForm = null;
+      if (id) void finishEdit('game:' + id);
+    }}
+    oncreated={(g) => {
+      gameForm = null;
+      navigate(`#/games/${g.id}`);
+    }}
+  />{/if}
+{#if distForm && detail}<DistributionForm
+    dist={distForm.dist}
+    gameId={detail.game.id}
+    {syncer}
+    webGamesEnabled={webEnabled && isAdmin}
+    onclose={() => {
+      const id = distForm?.dist?.id;
+      distForm = null;
+      if (id) void finishEdit('dist:' + id);
+    }}
+    oncreated={() => {
+      distForm = null;
+      void loadDetail(detail!.game.id);
+    }}
+  />{/if}
+{#if reportFor}<ReportForm
+    distId={reportFor.id}
+    distLabel={reportFor.label}
+    onclose={() => (reportFor = null)}
+    oncreated={() => {
+      reportFor = null;
+      if (detail) void loadDetail(detail.game.id);
+    }}
+  />{/if}
+{#if metadataFor}<MetadataModal
+    game={metadataFor}
+    onclose={() => (metadataFor = null)}
+    onapplied={(g) => {
+      if (detail) detail = { ...detail, game: g };
+      metadataFor = null;
+    }}
+  />{/if}

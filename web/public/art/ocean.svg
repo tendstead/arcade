@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" viewBox="0 0 480 720">
+<defs>
+<linearGradient id="sky" x2="0" y2="1">
+<stop offset="0.0" stop-color="#022044"/>
+<stop offset="0.333" stop-color="#048fa3"/>
+<stop offset="0.667" stop-color="#e6fff7"/>
+<stop offset="1.0" stop-color="#1b6091"/>
+</linearGradient>
+<linearGradient id="sea" x2="0" y2="1">
+<stop offset="0.0" stop-color="#11b4c5"/>
+<stop offset="0.333" stop-color="#057899"/>
+<stop offset="0.667" stop-color="#061c46"/>
+<stop offset="1.0" stop-color="#020f27"/>
+</linearGradient>
+<path id="pine" d="M0 -120l-14 40 7 -3 -17 34 12 -5 -21 38 25 -8 -2 29h20l-2 -29 25 8 -21 -38 12 5 -17 -34 7 3z"/>
+<radialGradient id="shade">
+<stop offset=".5" stop-color="#060621" stop-opacity="0"/>
+<stop offset="1" stop-color="#060621" stop-opacity=".38"/>
+</radialGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h480v720H0z"/>
+<path fill="url(#sea)" d="M0 226Q120 180 241 217T480 204V720H0Z" />
+<path fill="#70ffff" d="M219 209l30 0 -91 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M182 209l14 0 -322 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M222 209l24 0 -215 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M255 209l15 0 -262 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M356 209l35 0 -122 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M291 209l14 0 -141 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M318 209l15 0 -244 500h-90Z" opacity=".09"/>
+<path fill="#70ffff" d="M365 209l29 0 -195 500h-90Z" opacity=".09"/>
+<path d="M0 226Q120 180 241 217T480 204" fill="none" stroke="#bffffc" stroke-width="5"/>
+<path fill="#0c4b65" d="M0 303L100 379 66 431 119 498 97 545 195 720H0ZM480 365L410 446 437 494 390 514 401 541 332 629 332 720H480Z" />
+<path fill="#062340" d="M0 439L70 553 54 576 163 606 261 721H0ZM480 484L398 569 426 595 249 721H480Z" />
+<path fill="#bcffc5" d="M209 432L12 557 56 411Z" opacity=".4"/>
+<g transform="translate(267 420) rotate(-8)">
+<path fill="#ff9d24" d="M-65 -3Q-54 -38 5 -34L34 -24 72 -8 91 -27 91 19 70 7Q-51 64 -65 -3" />
+<path fill="#1b3649" d="M-28 -27v-19h32v20zM-16 -46v-19h15v6h-9v13Z" />
+<circle cx="-29" cy="-4" r="25" fill="#253356"/>
+<circle cx="-30" cy="-5" r="18" fill="#95fffc"/>
+<circle cx="18" cy="0" r="9" fill="#24425b"/>
+<circle cx="42" cy="0" r="7" fill="#24425b"/>
+</g>
+<circle cx="342" cy="306" r="4" fill="#abfff4"/>
+<circle cx="364" cy="311" r="6" fill="#abfff4"/>
+<circle cx="332" cy="306" r="4" fill="#abfff4"/>
+<circle cx="330" cy="295" r="3" fill="#abfff4"/>
+<circle cx="328" cy="318" r="2" fill="#abfff4"/>
+<circle cx="330" cy="390" r="4" fill="#abfff4"/>
+<circle cx="350" cy="289" r="5" fill="#abfff4"/>
+<circle cx="336" cy="291" r="6" fill="#abfff4"/>
+<circle cx="330" cy="260" r="7" fill="#abfff4"/>
+<circle cx="334" cy="376" r="4" fill="#abfff4"/>
+<circle cx="334" cy="308" r="6" fill="#abfff4"/>
+<circle cx="328" cy="352" r="5" fill="#abfff4"/>
+<circle cx="340" cy="324" r="4" fill="#abfff4"/>
+<circle cx="370" cy="255" r="5" fill="#abfff4"/>
+<circle cx="349" cy="313" r="4" fill="#abfff4"/>
+<circle cx="337" cy="355" r="7" fill="#abfff4"/>
+<g transform="translate(134 360) scale(0.42)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(144 292) scale(0.65)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(169 309) scale(0.65)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(118 314) scale(0.42)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(91 350) scale(0.65)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(112 319) scale(0.82)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(130 341) scale(0.42)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<g transform="translate(151 354) scale(0.42)">
+<path fill="#063749" d="M0 0q18 -10 39 3l14 -7v17l-15 -6Q16 18 0 0" />
+</g>
+<path fill="#040f27" d="M0 622q106 -30 208 32t272 -60v126H0Z" />
+<path fill="url(#shade)" d="M0 0h480v720H0z" />
+<g transform="translate(240 94) skewX(0)">
+<g font-family="sans-serif" text-anchor="middle" font-weight="900">
+<text x="0" y="0" fill="#7fffe8" font-size="28" letter-spacing="9">TIDAL</text>
+<text x="0" y="83" fill="#fff4d8" font-size="83" letter-spacing="-2" textLength="378" lengthAdjust="spacingAndGlyphs">DEPTHS</text>
+</g>
+</g>
+</svg>

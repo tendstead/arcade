@@ -1,0 +1,30 @@
+FROM mcr.microsoft.com/playwright:v1.66.1-noble AS chromium
+FROM golang:1.27.5 AS tools
+COPY --from=chromium /usr/local/bin/node /usr/local/bin/node
+COPY --from=chromium /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+WORKDIR /app
+COPY Makefile go.mod go.sum ./
+COPY scripts/dependencies.mjs scripts/
+COPY web/package*.json web/
+RUN sha256sum go.mod go.sum web/package*.json > /tmp/locks && make deps && sha256sum -c /tmp/locks
+COPY cmd cmd
+COPY internal internal
+COPY web web
+# Repeat verification even when the dependency layers are cached.
+ARG CHECK_RUN
+RUN --mount=type=cache,target=/root/.cache/go-build echo "Verifying $CHECK_RUN" && make check-deps && make check-local && \
+    go test -race -p 1 -count=1 ./... && sha256sum -c /tmp/locks
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 make build
+
+FROM postgres:18.7-alpine AS database
+COPY --chmod=644 migrations/*.sql /docker-entrypoint-initdb.d/
+COPY --chmod=644 scripts/metadata-migration.sql /docker-entrypoint-initdb.d/zz_metadata_test.sql
+COPY --chmod=755 scripts/check-restore.sh /docker-entrypoint-initdb.d/zz_restore.sh
+
+FROM chromium AS browser
+WORKDIR /app
+COPY --from=tools /app/arcade ./
+COPY --from=tools /app/web web
+WORKDIR /app/web
+CMD ["npm", "run", "test:e2e"]
