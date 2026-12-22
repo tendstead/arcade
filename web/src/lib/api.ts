@@ -7,7 +7,8 @@ import type {
   Game,
   GameDetail,
   InventoryRow,
-  MetadataCandidate,
+  MetadataJob,
+  MetadataOverview,
   Report,
   Root,
   Session,
@@ -199,14 +200,27 @@ export const api = {
   browseDownloadUrl: (id: string, path: string) =>
     `/api/distributions/${id}/browse/download?path=${encodeURIComponent(path)}`,
   listWebBuilds: () => req<WebBuild[]>('/api/web-builds'),
+  metadataOverview: () => req<MetadataOverview>('/api/metadata'),
+  metadataJob: (gameId: string) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata`),
   metadataLookup: (gameId: string, query: string) =>
-    req<MetadataCandidate[]>(`/api/games/${gameId}/metadata/lookup`, {
+    req<MetadataJob>(`/api/games/${gameId}/metadata/lookup`, {
       method: 'POST',
       body: JSON.stringify({ query })
     }),
-  metadataApply: (gameId: string, candidate: MetadataCandidate) =>
+  metadataPreview: (gameId: string, revision: string, index: number) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ revision, index })
+    }),
+  metadataIgnore: (gameId: string, revision: string) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata/ignore`, {
+      method: 'POST',
+      body: JSON.stringify({ revision })
+    }),
+  metadataApply: (gameId: string, revision: string) =>
     req<Game>(`/api/games/${gameId}/metadata/apply`, {
       method: 'POST',
-      body: JSON.stringify({ candidate })
+      body: JSON.stringify({ revision })
     })
 };

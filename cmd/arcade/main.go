@@ -22,6 +22,7 @@ import (
 	"net"
 )
 
+var syntheticMetadata string // set only by the isolated Docker test build
 func main() {
 	addr := flag.String("addr", envOr("ADDR", "127.0.0.1:8080"), "listen address")
 	demo := flag.Bool("demo", false, "in-memory store with synthetic seed data")
@@ -89,7 +90,7 @@ func main() {
 		log.Printf("web builds: %d", len(b.Builds))
 	}
 
-	if dir := os.Getenv("ARCADE_SSH_DIR"); !*demo && dir != "" {
+	if !*demo {
 		exposed := []string{"web/dist"}
 		for _, root := range cfg.Roots {
 			exposed = append(exposed, root.Path)
@@ -99,11 +100,18 @@ func main() {
 				exposed = append(exposed, build.Dir)
 			}
 		}
-		vault, err := sources.OpenVault(dir, exposed...)
-		if err != nil {
-			log.Fatalf("ARCADE_SSH_DIR: %v", err)
+		if file := os.Getenv("ARCADE_IGDB_TOKEN_FILE"); file != "" && syntheticMetadata != "yes" {
+			if err := sources.CheckSecretLocation(file, exposed...); err != nil {
+				log.Fatal("ARCADE_IGDB_TOKEN_FILE must be an existing private file outside served roots")
+			}
 		}
-		cfg.Managed = vault
+		if dir := os.Getenv("ARCADE_SSH_DIR"); dir != "" {
+			vault, err := sources.OpenVault(dir, exposed...)
+			if err != nil {
+				log.Fatalf("ARCADE_SSH_DIR: %v", err)
+			}
+			cfg.Managed = vault
+		}
 	}
 	if *demo {
 		dir, err := os.MkdirTemp("", "arcade-example-*")
@@ -129,7 +137,11 @@ func main() {
 	api := httpapi.New(st)
 	api.Access = directory
 	api.Sources = cfg
-	api.Metadata = metadata.New()
+	api.SyntheticMetadata = *demo || syntheticMetadata == "yes"
+	api.Metadata = metadata.NewQueue(st, metadata.Providers(api.SyntheticMetadata))
+	if err := api.Metadata.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
 	api.WebBuilds = builds
 	mux.Handle("/api/", api.Handler())
 	// Support opening navigation links in a new tab as well as hash navigation.

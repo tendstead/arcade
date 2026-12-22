@@ -128,17 +128,10 @@ test('one explicit lookup, preview, confirm and keep manual values', async ({
   const game = await created.json();
   const original = await (await request.get('/api/settings')).json();
   let lookups = 0;
-  await page.route('**/metadata/lookup', async (route) => {
-    lookups++;
-    await route.fulfill({
-      json: Array.from({ length: 5 }, (_, i) => ({
-        source: 'wikidata',
-        external_id: 'Q' + i,
-        title: 'Candidate ' + i,
-        developer: 'Conflicting studio',
-        description: 'New description ' + i
-      }))
-    });
+  const config = await (await request.get('/api/metadata')).json();
+  expect(config.demo).toBe(true);
+  page.on('request', (req) => {
+    if (req.url().endsWith('/metadata/lookup')) lookups++;
   });
   try {
     await page.goto('/settings');
@@ -148,7 +141,7 @@ test('one explicit lookup, preview, confirm and keep manual values', async ({
     const updated = page.waitForResponse(
       (r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT'
     );
-    await provider.selectOption('wikidata');
+    await provider.selectOption('combined');
     expect((await updated).ok()).toBe(true);
     await page.goto('/#/games/' + game.id);
     await page.getByRole('button', { name: 'Find metadata' }).click();
@@ -159,16 +152,24 @@ test('one explicit lookup, preview, confirm and keep manual values', async ({
     expect(lookups).toBe(0);
     await dialog.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(dialog.getByRole('listitem')).toHaveCount(5);
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await page.getByRole('button', { name: 'Find metadata' }).click();
+    await expect(dialog.getByRole('listitem')).toHaveCount(5);
     await dialog
-      .getByRole('button', { name: 'Preview match Candidate 3' })
+      .getByRole('button', { name: /Preview match Hand labelled/ })
+      .nth(3)
       .click();
-    await expect(dialog).toContainText('Manual studio');
-    await expect(dialog).not.toContainText('Conflicting studio');
+    await expect(dialog).toContainText('Manual studio', { timeout: 15000 });
+    await expect(dialog).toContainText('Example publisher');
+    await expect(dialog).not.toContainText('Example studio');
     await expect(dialog.getByRole('checkbox')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Confirm match' }).click();
     await expect(dialog).toBeHidden();
     await page.reload();
-    await expect(page.getByText('New description 3')).toBeVisible();
+    await expect(
+      page.getByText('Synthetic catalog description for Hand labelled')
+    ).toBeVisible();
     expect(lookups).toBe(1);
   } finally {
     const current = await (await request.get('/api/settings')).json();

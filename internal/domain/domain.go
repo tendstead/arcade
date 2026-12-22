@@ -58,6 +58,7 @@ var (
 )
 
 type Game struct {
+	MetadataCleared int `json:"-"`
 	// Compatibility summarizes recorded results across copies for list cards only.
 	Compatibility string   `json:"compatibility,omitempty"`
 	ID            string   `json:"id"`
@@ -161,8 +162,9 @@ type Settings struct {
 	DefaultPlatform    string   `json:"default_platform,omitempty"`
 	ShowUntestedFirst  bool     `json:"show_untested_first"`
 	// Pass 3: metadata lookup is opt-in and offline by default.
+	MetadataAuto     bool   `json:"metadata_auto"`
 	MetadataEnabled  bool   `json:"metadata_enabled"`
-	MetadataProvider string `json:"metadata_provider,omitempty"` // "" | "wikidata" (local JSON import removed)
+	MetadataProvider string `json:"metadata_provider,omitempty"`
 	// WebGamesEnabled is a default-off operator opt-in. When false, Web Games
 	// navigation/actions/inputs are hidden; existing web data is preserved.
 	WebGamesEnabled bool `json:"web_games_enabled"`
@@ -393,8 +395,11 @@ func ValidateSettings(s *Settings) error {
 	if s.DefaultPlatform != "" && !validOSPlatform(s.DefaultPlatform) {
 		return fmt.Errorf("%w: unknown default platform %q", ErrInvalid, s.DefaultPlatform)
 	}
+	if !s.MetadataEnabled {
+		s.MetadataAuto = false
+	}
 	switch s.MetadataProvider {
-	case "", "wikidata":
+	case "", "wikidata", "igdb", "combined":
 	default:
 		return fmt.Errorf("%w: unknown metadata provider %q", ErrInvalid, s.MetadataProvider)
 	}

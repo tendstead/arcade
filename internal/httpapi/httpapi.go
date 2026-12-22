@@ -19,15 +19,16 @@ import (
 )
 
 type Server struct {
-	reviews         map[string]*scanSession
-	Access          *access.Directory
-	writes, loginMu sync.Mutex
-	window          time.Time
-	failures        int
-	Store           store.Store
-	Sources         *sources.Config // nil = default-deny for storage endpoints
-	Metadata        *metadata.Client
-	WebBuilds       *webbuilds.Config // nil = no local web builds
+	reviews           map[string]*scanSession
+	Access            *access.Directory
+	writes, loginMu   sync.Mutex
+	window            time.Time
+	failures          int
+	Store             store.Store
+	Sources           *sources.Config // nil = default-deny for storage endpoints
+	Metadata          *metadata.Queue
+	SyntheticMetadata bool
+	WebBuilds         *webbuilds.Config // nil = no local web builds
 }
 
 func New(s store.Store) *Server { return &Server{Store: s, Access: access.New()} }
@@ -110,6 +111,7 @@ func (s *Server) createGame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.queueNewGame(r, created)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -148,6 +150,7 @@ func (s *Server) updateGame(w http.ResponseWriter, r *http.Request) {
 		g.Rating = current.Game.Rating
 		g.VoteCount = current.Game.VoteCount
 	}
+	metadata.Protect(current.Game, &g)
 	updated, err := s.Store.UpdateGame(r.Context(), g)
 	if err != nil {
 		writeErr(w, err)
@@ -160,6 +163,9 @@ func (s *Server) deleteGame(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.DeleteGame(r.Context(), r.PathValue("id")); err != nil {
 		writeErr(w, err)
 		return
+	}
+	if s.Metadata != nil {
+		s.Metadata.Forget(r.PathValue("id"))
 	}
 	s.Access.ForgetGame(r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)

@@ -17,6 +17,7 @@ for db in legacy_catalog restored_catalog; do
   psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$db" <<'SQL'
 \i 006_access.sql
 \i 007_inventory.sql
+\i 008_metadata.sql
 DO $$
 BEGIN
  IF NOT EXISTS (SELECT FROM games WHERE title='Preserved') OR EXISTS (SELECT FROM collection_games)

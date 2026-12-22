@@ -2,9 +2,14 @@ package metadata
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func fakeServer(t *testing.T) *httptest.Server {
@@ -54,5 +59,37 @@ func TestCandidateHasNoLocalImport(t *testing.T) {
 	c := Candidate{Source: "wikidata", Title: "X"}
 	if c.Source == "local" {
 		t.Fatal("local source should not be produced")
+	}
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
+
+func TestIGDBParsingAndPacing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var times []time.Time
+	client := &IGDB{clientID: "fixture", tokenFile: path, http: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		times = append(times, time.Now())
+		if r.Method != "POST" || r.URL.Host != "api.igdb.com" || r.Header.Get("Authorization") != "Bearer synthetic" {
+			t.Fatal("bad provider request")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[{"id":42,"name":"Sample","first_release_date":946684800,"rating":85,"rating_count":12,"involved_companies":[{"publisher":true,"company":{"name":"Fixture"}}]}]`))}, nil
+	})}}
+	q, _, g := setup(t, "igdb")
+	q.spacing = 20 * time.Millisecond
+	q.providers["igdb"] = client
+	q.Lookup(t.Context(), g, "igdb", "Sample")
+	j := advance(t, q)
+	q.Select(t.Context(), g.ID, j.Revision, 0)
+	preview := advance(t, q).Preview
+	if preview == nil || *preview.Rating != 8.5 || *preview.VoteCount != 12 || *preview.Year != 2000 || preview.Publisher != "Fixture" {
+		t.Fatal(preview)
+	}
+	if len(times) != 2 || times[1].Sub(times[0]) < 19*time.Millisecond {
+		t.Fatal("unpaced calls")
 	}
 }

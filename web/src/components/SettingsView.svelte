@@ -89,6 +89,20 @@
     schedule();
   }
   let section = $state('Profile');
+  let igdbConfigured: boolean | null = $state(null);
+  let metadataDemo = $state(false);
+  $effect(() => {
+    if (!isAdmin) return;
+    api
+      .metadataOverview()
+      .then((o) => {
+        igdbConfigured = o.igdb;
+        metadataDemo = o.demo;
+      })
+      .catch(() => {
+        error = 'Could not check provider configuration.';
+      });
+  });
 </script>
 
 {#if isAdmin}
@@ -189,10 +203,13 @@
   <section class="panel" aria-labelledby="meta-h">
     <h3 id="meta-h">Metadata lookup</h3>
     <p class="muted">
-      Off by default. When enabled, lookups happen only when you explicitly
-      search on a game page. Only the title query is sent — never paths, keys or
-      catalog data. Wikidata is the fixed public endpoint.
+      Search from a game’s overview. Browsing stays offline. Searches send
+      titles, language and provider IDs. File paths and samples stay on your
+      server.
     </p>
+    {#if metadataDemo}<p role="status">
+        Demo · All providers use synthetic data. No external requests.
+      </p>{/if}
     <label>
       Provider
       <select
@@ -202,6 +219,7 @@
           settings = {
             ...settings,
             metadata_enabled: !!provider,
+            metadata_auto: false,
             metadata_provider: provider
           };
           schedule();
@@ -209,9 +227,51 @@
         aria-label="Metadata provider"
       >
         <option value="">Off</option>
+        <option value="igdb" disabled={!igdbConfigured}>
+          IGDB{igdbConfigured === false ? ' (not configured)' : ''}
+        </option>
         <option value="wikidata">Wikidata</option>
+        <option value="combined" disabled={!igdbConfigured}>
+          Combined (IGDB first, Wikidata fallback){igdbConfigured === false
+            ? ' (IGDB not configured)'
+            : ''}
+        </option>
       </select>
     </label>
+    {#if settings.metadata_enabled}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings.metadata_auto ?? false}
+          onchange={(e) => {
+            settings = { ...settings, metadata_auto: e.currentTarget.checked };
+            schedule();
+          }}
+        /> Automatically search for newly added game titles
+      </label>
+      <p class="muted">
+        This sends each new title to the selected provider. You still choose and
+        confirm the match.
+      </p>
+    {/if}
+    <p>
+      Combined starts with IGDB. Arcade uses Wikidata to fill gaps when the
+      title and release year agree.
+    </p>
+    <details>
+      <summary>Provider setup and caching</summary>
+      <p>
+        Wikidata needs no credentials. For IGDB, set <code>
+          ARCADE_IGDB_CLIENT_ID
+        </code>
+        and point <code>ARCADE_IGDB_TOKEN_FILE</code> at a private server file containing
+        your app access token.
+      </p>
+      <p>
+        Arcade caches results for seven days. It only retries temporary
+        failures. Confirmed details stay in the catalog.
+      </p>
+    </details>
   </section>
 {:else if isAdmin && section === 'Web Games'}
   <section class="panel" aria-labelledby="web-h">

@@ -283,6 +283,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Role == "admin" {
+		if input.MetadataEnabled && input.MetadataProvider != "wikidata" && (s.Metadata == nil || !s.Metadata.HasIGDB()) {
+			problem(w, 400, "IGDB is not configured")
+			return
+		}
 		if _, err := s.Store.UpdateSettings(r.Context(), input.Settings); err != nil {
 			writeErr(w, err)
 			return

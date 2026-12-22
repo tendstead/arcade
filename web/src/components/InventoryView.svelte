@@ -8,8 +8,10 @@
     type Game,
     type InventoryRow,
     type Source,
+    type MetadataJob,
     type Summary
   } from '../lib/types';
+  import { formatRetryAt, metadataStateLabel } from '../lib/metadata';
   import ScanReview from './ScanReview.svelte';
   let {
     onOpenGame,
@@ -32,6 +34,18 @@
   let inboxSourceId = $state('');
   let scanRequest = $state(0);
   let inboxError = $state('');
+  let metadataJobs = $state<MetadataJob[]>([]);
+  let metadataError = $state('');
+  async function loadMetadataJobs() {
+    if (!isAdmin) return;
+    try {
+      metadataError = '';
+      metadataJobs = (await api.metadataOverview()).jobs ?? [];
+    } catch (e) {
+      metadataError =
+        e instanceof Error ? e.message : 'Failed to load metadata jobs';
+    }
+  }
   async function loadInbox() {
     if (!isAdmin) return;
     try {
@@ -59,6 +73,7 @@
   $effect(() => {
     void load();
     void loadInbox();
+    void loadMetadataJobs();
   });
   const rank: Record<string, number> = {
     untested: 0,
@@ -149,6 +164,39 @@
 
 {#if isAdmin}<section class="panel" aria-labelledby="inbox-h">
     <h3 id="inbox-h">Inbox</h3>
+    <div class="toolbar">
+      <h4>Metadata queue</h4>
+      <button type="button" onclick={() => void loadMetadataJobs()}>
+        Refresh queue
+      </button>
+    </div>
+    {#if metadataError}<p class="error" role="alert">{metadataError}</p>{/if}
+    {#if metadataJobs.length === 0}<p class="muted">
+        No metadata jobs yet. Use Find metadata on a game page to start one.
+      </p>{:else}<ul class="breakdown">
+        {#each metadataJobs as job (job.game_id + job.revision)}
+          <li>
+            <button
+              type="button"
+              class="linklike"
+              onclick={() => onOpenGame(job.game_id, '')}
+            >
+              {games.find((g) => g.id === job.game_id)?.title ??
+                job.query ??
+                job.game_id}
+            </button>
+            — <span class="badge">{metadataStateLabel(job.state)}</span>
+            {#if job.query}
+              “{job.query}”{/if}
+            {#if job.cached}
+              (cached){/if}
+            {#if job.retry_at && formatRetryAt(job.retry_at)}
+              · Retry {formatRetryAt(job.retry_at)}{/if}
+            {#if job.message}
+              · {job.message}{/if}
+          </li>
+        {/each}
+      </ul>{/if}
     <p class="muted">
       Scan a source to update availability, add files or check for moved copies.
     </p>

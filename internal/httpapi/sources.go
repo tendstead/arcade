@@ -252,6 +252,7 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	var created domain.Game
 	gameID := req.GameID
 	if gameID == "" {
 		if strings.TrimSpace(req.Title) == "" {
@@ -264,6 +265,7 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		gameID = g.ID
+		created = g
 	} else if _, err := s.Store.GetGame(r.Context(), gameID); err != nil {
 		writeErr(w, err)
 		return
@@ -273,6 +275,9 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if created.ID != "" {
+		s.queueNewGame(r, created)
 	}
 	writeJSON(w, http.StatusCreated, d)
 }

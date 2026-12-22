@@ -6,7 +6,7 @@
 
 Batch 0 records the approved direction. The uncommitted prototype contains a synthetic demo, PostgreSQL migrations, basic catalog routes, editable guides, basic sync, local and SFTP adapters, Wikidata and a static web example. Its original [decisions](decisions.md) and [pass notes](review.md) describe past experiments. Do not treat them as release evidence.
 
-Remaining gaps include limited scanning, synchronous metadata lookup, missing bandwidth controls and incomplete large-file resume. The prototype is appropriate for isolated synthetic testing only. Do not expose it to family or attach a live archive before the access and storage gates pass.
+Remaining gaps include limited scanning, missing bandwidth controls and incomplete large-file resume. The prototype is appropriate for isolated synthetic testing only. Do not expose it to family or attach a live archive before the access and storage gates pass.
 
 ## Delivery loop
 
@@ -36,6 +36,6 @@ Remaining gaps include limited scanning, synchronous metadata lookup, missing ba
 | 9e | Optional legacy preservation | Evaluate Flash via Ruffle and DOS browser emulation separately with authorized examples. Record compatibility and save limitations per title. |
 | 10 | Optional research | Separately approve bounded executable metadata trials and per-title browser or multiplayer feasibility. Report results before proposing production changes. |
 
-Batch 3 is reviewed. The current assignment is **Batch 4 only**. Build a manual Inventory inbox, paged local and SFTP scans, observed sizes and availability, sampled comparisons and explicit administrator relinking. Use synthetic fixtures for the acceptance cases above. No automatic changes, executable analysis or later batches.
+Batch 4 is checkpointed. The current assignment is **Batch 5 only**. Build a persistent admin metadata queue with title search, deferred preview, automatic fallback and fill-only confirmation. Verify synthetic providers, retry and recovery cases above. Exclude live lookups, artwork downloads and later batches.
 
 Multiplayer, dedicated game servers, ZIP uploads and games requiring external backends are outside the initial Web Games scope. Revisit them separately.

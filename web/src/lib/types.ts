@@ -162,10 +162,41 @@ export interface Settings {
   show_untested_first: boolean;
   metadata_enabled?: boolean;
   metadata_provider?: string;
+  metadata_auto?: boolean;
   web_games_enabled?: boolean;
   theme?: ThemePref;
   language?: LanguagePref;
   display_name?: string;
+}
+
+export type MetadataJobState =
+  | 'idle'
+  | 'queued'
+  | 'searching'
+  | 'review'
+  | 'matched'
+  | 'no_match'
+  | 'retry'
+  | 'attention'
+  | 'ignored';
+
+export interface MetadataJob {
+  game_id: string;
+  query: string;
+  revision: string;
+  state: MetadataJobState;
+  candidates?: MetadataCandidate[];
+  preview?: Game;
+  message?: string;
+  retry_at?: string;
+  cached?: boolean;
+  selected?: MetadataCandidate;
+}
+
+export interface MetadataOverview {
+  demo: boolean;
+  igdb: boolean;
+  jobs: MetadataJob[];
 }
 
 export interface MetadataCandidate {

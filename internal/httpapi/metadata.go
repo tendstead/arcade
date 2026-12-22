@@ -1,19 +1,24 @@
 package httpapi
 
 import (
+	"errors"
+	"log"
 	"net/http"
-	"strings"
 
 	"arcade/internal/domain"
 	"arcade/internal/metadata"
 )
 
-// Server.Metadata is the Wikidata client (nil = lookup unavailable).
+// Only administrators can read jobs or schedule provider work.
 // Server.WebBuilds is operator config (nil = no local builds).
 func (s *Server) registerMetadata(mux *http.ServeMux) {
 	mux.Handle("GET /api/web-builds", s.WebGamesHandler(http.HandlerFunc(s.listWebBuilds)))
-	s.route(mux, "POST /api/games/{id}/metadata/lookup", s.metadataLookup)
-	s.route(mux, "POST /api/games/{id}/metadata/apply", s.metadataApply)
+	s.route(mux, "GET /api/metadata", s.metadataOverview)
+	s.route(mux, "GET /api/games/{id}/metadata", s.metadataAction)
+	for _, action := range []string{"lookup", "preview", "apply", "ignore"} {
+		s.route(mux, "POST /api/games/{id}/metadata/"+action, s.metadataAction)
+	}
+
 }
 
 // Gate both the catalog and the separate static origin on each request.
@@ -35,117 +40,93 @@ func (s *Server) listWebBuilds(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.WebBuilds.Public())
 }
 
-func (s *Server) metadataGate(w http.ResponseWriter, r *http.Request) (domain.Settings, bool) {
-	st, err := s.Store.GetSettings(r.Context())
+func (s *Server) metadataOverview(w http.ResponseWriter, _ *http.Request) {
+	if s.Metadata == nil {
+		problem(w, 503, "Metadata worker unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"demo": s.SyntheticMetadata, "igdb": s.Metadata.HasIGDB(), "jobs": s.Metadata.List()})
+}
+func (s *Server) metadataAction(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := r.PathValue("id")
+	detail, err := s.Store.GetGame(ctx, id)
 	if err != nil {
 		writeErr(w, err)
-		return st, false
+		return
+	}
+	q := s.Metadata
+	if q == nil {
+		problem(w, 503, "Metadata worker unavailable")
+		return
+	}
+	if r.Method == "GET" || r.Method == "HEAD" {
+		writeJSON(w, 200, q.Status(detail.Game))
+		return
+	}
+	st, err := s.Store.GetSettings(ctx)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	if !st.MetadataEnabled {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "metadata lookup is off — enable it in Settings first (offline by default)"})
-		return st, false
+		problem(w, 403, "Metadata lookup is off")
+		return
 	}
-	return st, true
+	var input struct {
+		Query, Revision string
+		Index           *int
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	var result any
+	status := 200
+	switch r.Pattern {
+	case "POST /api/games/{id}/metadata/lookup":
+		result, err = q.Lookup(ctx, detail.Game, st.MetadataProvider, input.Query)
+		status = 202
+	case "POST /api/games/{id}/metadata/preview":
+		if input.Index == nil {
+			writeErr(w, domain.ErrInvalid)
+			return
+		}
+		result, err = q.Select(ctx, id, input.Revision, *input.Index)
+		status = 202
+	case "POST /api/games/{id}/metadata/ignore":
+		result, err = q.Ignore(ctx, id, input.Revision)
+	case "POST /api/games/{id}/metadata/apply":
+		if input.Revision == "" {
+			writeErr(w, domain.ErrInvalid)
+			return
+		}
+		result, err = q.Apply(ctx, detail.Game, input.Revision, st.MetadataProvider)
+	default:
+		problem(w, 404, "Unknown metadata action")
+		return
+	}
+	if errors.Is(err, metadata.ErrConflict) {
+		problem(w, 409, "Job changed. Refresh the metadata status.")
+		return
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, status, result)
 }
 
-func (s *Server) metadataLookup(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.metadataGate(w, r)
-	if !ok {
-		return
-	}
-	if st.MetadataProvider != "wikidata" {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "no network provider is configured"})
-		return
-	}
+// New-title automation is separately opt-in and only queues a search.
+// It never chooses an identity or reads source paths.
+func (s *Server) queueNewGame(r *http.Request, g domain.Game) {
 	if s.Metadata == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "metadata provider is not configured on this server"})
 		return
 	}
-	var req struct {
-		Query string `json:"query"`
-	}
-	if !decode(w, r, &req) {
+	st, err := s.Store.GetSettings(r.Context())
+	if err != nil || !st.MetadataEnabled || !st.MetadataAuto {
 		return
 	}
-	if strings.TrimSpace(req.Query) == "" {
-		// Default to the game's own title; still only the query is sent.
-		d, err := s.Store.GetGame(r.Context(), r.PathValue("id"))
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		req.Query = d.Game.Title
+	if _, err = s.Metadata.Lookup(r.Context(), g, st.MetadataProvider, g.Title); err != nil {
+		log.Print("Metadata search for a new game could not be queued")
 	}
-	hits, err := s.Metadata.Search(r.Context(), req.Query)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	// Lightweight matches only: no sequential per-result enrichment.
-	// Detailed data is fetched only for the single confirmed match (batch 5
-	// queue work); here the search preview is returned as-is.
-	writeJSON(w, http.StatusOK, hits)
-}
-
-type applyRequest struct {
-	Candidate metadata.Candidate `json:"candidate"`
-}
-
-// metadataApply confirms one match and fills only missing values on the
-// game. Existing (manual) values are never overwritten; no field selection.
-func (s *Server) metadataApply(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.metadataGate(w, r); !ok {
-		return
-	}
-	var req applyRequest
-	if !decode(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Candidate.Title) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "candidate needs a title"})
-		return
-	}
-	d, err := s.Store.GetGame(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	g := d.Game
-	if g.Year == nil {
-		g.Year = req.Candidate.Year
-	}
-	if g.Developer == "" {
-		g.Developer = req.Candidate.Developer
-	}
-	if g.Publisher == "" {
-		g.Publisher = req.Candidate.Publisher
-	}
-	if g.Genre == "" {
-		g.Genre = req.Candidate.Genre
-	}
-	if g.Description == "" {
-		g.Description = req.Candidate.Description
-	}
-	if len(g.Tags) == 0 {
-		g.Tags = req.Candidate.Tags
-	}
-	if g.CoverURL == "" && req.Candidate.CoverURL != "" {
-		if err := domain.ValidateCoverURL(req.Candidate.CoverURL); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		g.CoverURL = req.Candidate.CoverURL
-	}
-	if g.Rating == nil {
-		g.Rating = req.Candidate.Rating
-	}
-	if g.VoteCount == nil {
-		g.VoteCount = req.Candidate.VoteCount
-	}
-	updated, err := s.Store.UpdateGame(r.Context(), g)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
 }

@@ -60,20 +60,8 @@ func OpenVault(dir string, exposed ...string) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, root := range exposed {
-		abs, err := filepath.Abs(root)
-		if err != nil {
-			return nil, err
-		}
-		if resolved, e := filepath.EvalSymlinks(abs); e == nil {
-			abs = resolved
-		} else if !os.IsNotExist(e) {
-			return nil, e
-		}
-		rel, err := filepath.Rel(abs, real)
-		if err != nil || rel == "." || filepath.IsLocal(rel) {
-			return nil, errors.New("private key directory inside a served root")
-		}
+	if err = CheckSecretLocation(real, exposed...); err != nil {
+		return nil, err
 	}
 	v := &Vault{dir: real, records: make(map[string]record)}
 	entries, err := os.ReadDir(real)
@@ -173,5 +161,33 @@ func (v *Vault) Delete(id string) error {
 		return err
 	}
 	delete(v.records, id)
+	return nil
+}
+
+// CheckSecretLocation prevents operator secrets from becoming downloadable.
+func CheckSecretLocation(location string, exposed ...string) error {
+	real, err := filepath.EvalSymlinks(location)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(real) {
+		return errors.New("expected an absolute secret location")
+	}
+	for _, root := range exposed {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return err
+		}
+		if resolved, e := filepath.EvalSymlinks(abs); e == nil {
+			abs = resolved
+		} else if !os.IsNotExist(e) {
+			return e
+		}
+		rel, err := filepath.Rel(abs, real)
+		if err != nil || rel == "." || filepath.IsLocal(rel) {
+			return errors.New("secret location inside a served root")
+		}
+	}
+
 	return nil
 }

@@ -38,7 +38,7 @@ func scanGame(row interface{ Scan(...any) error }) (domain.Game, error) {
 	var year sql.NullInt64
 	var rating sql.NullFloat64
 	var vote sql.NullInt64
-	err := row.Scan(&g.ID, &g.Title, &year, &g.Developer, &g.Publisher, &g.Genre, &g.Description, &tags, &g.CoverURL, &rating, &vote, &g.CreatedAt, &g.UpdatedAt, &g.Compatibility)
+	err := row.Scan(&g.ID, &g.Title, &year, &g.Developer, &g.Publisher, &g.Genre, &g.Description, &tags, &g.CoverURL, &rating, &vote, &g.CreatedAt, &g.UpdatedAt, &g.MetadataCleared, &g.Compatibility)
 	if err != nil {
 		return g, err
 	}
@@ -58,7 +58,7 @@ func scanGame(row interface{ Scan(...any) error }) (domain.Game, error) {
 }
 
 func (p *PostgresStore) ListGames(ctx context.Context, query string) ([]domain.Game, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id,title,year,developer,publisher,genre,description,tags,cover_url,rating,vote_count,created_at,updated_at,
+	rows, err := p.db.QueryContext(ctx, `SELECT id,title,year,developer,publisher,genre,description,tags,cover_url,rating,vote_count,created_at,updated_at,metadata_cleared,
  COALESCE(summary.status, 'untested')
  FROM games
  LEFT JOIN (
@@ -90,7 +90,7 @@ func (p *PostgresStore) ListGames(ctx context.Context, query string) ([]domain.G
 }
 
 func (p *PostgresStore) GetGame(ctx context.Context, id string) (domain.GameDetail, error) {
-	g, err := scanGame(p.db.QueryRowContext(ctx, `SELECT id,title,year,developer,publisher,genre,description,tags,cover_url,rating,vote_count,created_at,updated_at, '' FROM games WHERE id=$1`, id))
+	g, err := scanGame(p.db.QueryRowContext(ctx, `SELECT id,title,year,developer,publisher,genre,description,tags,cover_url,rating,vote_count,created_at,updated_at,metadata_cleared, '' FROM games WHERE id=$1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.GameDetail{}, domain.ErrNotFound
 	}
@@ -173,7 +173,7 @@ func (p *PostgresStore) UpdateGame(ctx context.Context, g domain.Game) (domain.G
 	if g.Year != nil {
 		year = *g.Year
 	}
-	res, err := p.db.ExecContext(ctx, `UPDATE games SET title=$2,year=$3,developer=$4,publisher=$5,genre=$6,description=$7,tags=$8,cover_url=$9,rating=$10,vote_count=$11,updated_at=$12 WHERE id=$1`, g.ID, g.Title, year, g.Developer, g.Publisher, g.Genre, g.Description, tags, g.CoverURL, g.Rating, g.VoteCount, time.Now().UTC())
+	res, err := p.db.ExecContext(ctx, `UPDATE games SET title=$2,year=$3,developer=$4,publisher=$5,genre=$6,description=$7,tags=$8,cover_url=$9,rating=$10,vote_count=$11,updated_at=$12,metadata_cleared=$13 WHERE id=$1`, g.ID, g.Title, year, g.Developer, g.Publisher, g.Genre, g.Description, tags, g.CoverURL, g.Rating, g.VoteCount, time.Now().UTC(), g.MetadataCleared)
 	if err != nil {
 		return g, err
 	}
@@ -354,7 +354,7 @@ func (p *PostgresStore) Inventory(ctx context.Context) ([]domain.InventoryRow, e
 func (p *PostgresStore) GetSettings(ctx context.Context) (domain.Settings, error) {
 	var s domain.Settings
 	var prefs []byte
-	err := p.db.QueryRowContext(ctx, `SELECT preferred_platforms, default_platform, show_untested_first, metadata_enabled, metadata_provider, web_games_enabled FROM settings WHERE id=1`).Scan(&prefs, &s.DefaultPlatform, &s.ShowUntestedFirst, &s.MetadataEnabled, &s.MetadataProvider, &s.WebGamesEnabled)
+	err := p.db.QueryRowContext(ctx, `SELECT preferred_platforms, default_platform, show_untested_first, metadata_enabled, metadata_provider, web_games_enabled,metadata_auto FROM settings WHERE id=1`).Scan(&prefs, &s.DefaultPlatform, &s.ShowUntestedFirst, &s.MetadataEnabled, &s.MetadataProvider, &s.WebGamesEnabled, &s.MetadataAuto)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Settings{PreferredPlatforms: []string{domain.OSLinux, domain.OSWindows}, DefaultPlatform: domain.OSLinux}, nil
 	}
@@ -370,7 +370,7 @@ func (p *PostgresStore) UpdateSettings(ctx context.Context, s domain.Settings) (
 		return domain.Settings{}, err
 	}
 	prefs, _ := json.Marshal(s.PreferredPlatforms)
-	_, err := p.db.ExecContext(ctx, `INSERT INTO settings(id,preferred_platforms,default_platform,show_untested_first,metadata_enabled,metadata_provider,web_games_enabled,updated_at) VALUES(1,$1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET preferred_platforms=$1, default_platform=$2, show_untested_first=$3, metadata_enabled=$4, metadata_provider=$5, web_games_enabled=$6, updated_at=$7`, prefs, s.DefaultPlatform, s.ShowUntestedFirst, s.MetadataEnabled, s.MetadataProvider, s.WebGamesEnabled, time.Now().UTC())
+	_, err := p.db.ExecContext(ctx, `INSERT INTO settings(id,preferred_platforms,default_platform,show_untested_first,metadata_enabled,metadata_provider,web_games_enabled,updated_at,metadata_auto) VALUES(1,$1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET preferred_platforms=$1, default_platform=$2, show_untested_first=$3, metadata_enabled=$4, metadata_provider=$5, web_games_enabled=$6, updated_at=$7,metadata_auto=$8`, prefs, s.DefaultPlatform, s.ShowUntestedFirst, s.MetadataEnabled, s.MetadataProvider, s.WebGamesEnabled, time.Now().UTC(), s.MetadataAuto)
 	return s, err
 }
 
@@ -471,3 +471,5 @@ func (p *PostgresStore) CoverGames(ctx context.Context, name string) ([]string, 
 	}
 	return ids, rows.Err()
 }
+
+func (p *PostgresStore) MetadataDB() *sql.DB { return p.db }
