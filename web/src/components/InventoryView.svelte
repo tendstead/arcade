@@ -1,17 +1,24 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import {
+    availabilityLabel,
+    formatObservedSize,
     formatSize,
     kindLabel,
+    type Game,
     type InventoryRow,
+    type Source,
     type Summary
   } from '../lib/types';
+  import ScanReview from './ScanReview.svelte';
   let {
     onOpenGame,
-    showUntestedFirst
+    showUntestedFirst,
+    isAdmin = false
   }: {
     onOpenGame: (id: string, distId: string) => void;
     showUntestedFirst: boolean;
+    isAdmin?: boolean;
   } = $props();
   let rows = $state<InventoryRow[]>([]);
   let summary = $state<Summary | null>(null);
@@ -20,6 +27,28 @@
   let unknownOnly = $state(false);
   let untestedOnly = $state(false);
   let sortBy = $state<'game' | 'label' | 'kind' | 'size' | 'status'>('game');
+  let sources = $state<Source[]>([]);
+  let games = $state<Game[]>([]);
+  let inboxSourceId = $state('');
+  let scanRequest = $state(0);
+  let inboxError = $state('');
+  async function loadInbox() {
+    if (!isAdmin) return;
+    try {
+      const [s, g] = await Promise.all([api.listSources(), api.listGames()]);
+      sources = s ?? [];
+      games = g ?? [];
+      if (!inboxSourceId)
+        inboxSourceId = sources.find((s) => s.enabled)?.id ?? '';
+    } catch (e) {
+      inboxError = e instanceof Error ? e.message : 'Failed to load sources';
+    }
+  }
+  function startScan() {
+    if (!inboxSourceId) return;
+    inboxError = '';
+    scanRequest++;
+  }
   async function load() {
     try {
       [rows, summary] = await Promise.all([api.inventory(), api.summary()]);
@@ -29,6 +58,7 @@
   }
   $effect(() => {
     void load();
+    void loadInbox();
   });
   const rank: Record<string, number> = {
     untested: 0,
@@ -45,7 +75,8 @@
             `${r.game_title} ${r.label} ${r.rel_path}`
               .toLowerCase()
               .includes(filter.toLowerCase())) &&
-          (!unknownOnly || r.size_bytes === undefined) &&
+          (!unknownOnly ||
+            (r.size_bytes === undefined && r.partial_bytes === undefined)) &&
           (!untestedOnly || r.status === 'untested')
       )
       .sort((a, b) => {
@@ -75,7 +106,8 @@
       >((acc, r) => {
         const e = (acc[r.game_title] ??= { count: 0, unknown: 0, untested: 0 });
         e.count++;
-        if (r.size_bytes === undefined) e.unknown++;
+        if (r.size_bytes === undefined && r.partial_bytes === undefined)
+          e.unknown++;
         if (r.status === 'untested') e.untested++;
         return acc;
       }, Object.create(null))
@@ -115,6 +147,52 @@
   </ul>
 </details>
 
+{#if isAdmin}<section class="panel" aria-labelledby="inbox-h">
+    <h3 id="inbox-h">Inbox</h3>
+    <p class="muted">
+      Scan a source to update availability, add files or check for moved copies.
+    </p>
+    {#if inboxError}<p class="error" role="alert">{inboxError}</p>{/if}
+    {#if sources.length === 0}<p class="muted">
+        No sources yet. Add one in Settings → Storage.
+      </p>{:else}
+      <div class="toolbar">
+        <label>
+          Source
+          <select
+            bind:value={inboxSourceId}
+            onchange={() => (scanRequest = 0)}
+            aria-label="Source to scan"
+          >
+            {#each sources as s (s.id)}<option
+                value={s.id}
+                disabled={!s.enabled}
+              >
+                {s.name} ({s.kind}){s.enabled ? '' : ' — disabled'}
+              </option>{/each}
+          </select>
+        </label>
+        <button
+          type="button"
+          class="primary"
+          onclick={startScan}
+          disabled={!inboxSourceId ||
+            !sources.find((s) => s.id === inboxSourceId)?.enabled}
+        >
+          Scan for games
+        </button>
+      </div>
+      {#if scanRequest > 0 && inboxSourceId}{#key scanRequest}<ScanReview
+            sourceId={inboxSourceId}
+            sourceName={sources.find((s) => s.id === inboxSourceId)?.name}
+            {games}
+            requestId={scanRequest}
+            onImported={() => void loadInbox()}
+            onRefresh={() => void load()}
+          />{/key}{/if}
+    {/if}
+  </section>{/if}
+
 <div class="toolbar inventory-tools" role="search">
   <label>
     Filter <input
@@ -145,7 +223,7 @@
   <table class="inventory">
     <thead>
       <tr>
-        <th>Game</th><th>Distribution</th><th>Kind</th><th>Path</th><th>
+        <th>Game</th><th>Distribution</th><th>Kind</th><th>Location</th><th>
           Size
         </th><th>Status</th>
       </tr>
@@ -162,11 +240,40 @@
               {r.label}
             </button>
           </td><td>{kindLabel(r.kind)}</td><td>
+            <div class="muted">
+              {r.source_id ? (r.source_name ?? 'Linked source') : 'Manual'}
+            </div>
             <code>{r.rel_path}</code>
-          </td><td>{formatSize(r.size_bytes)}</td><td>
+          </td><td>{formatObservedSize(r.size_bytes, r.partial_bytes)}</td><td>
+            {#if r.source_id}<div>{availabilityLabel(r.availability)}</div>{/if}
             <span class="badge">{r.status}</span>
           </td>
         </tr>
       {/each}
     </tbody>
   </table>{/if}
+
+<style>
+  @media (min-width: 761px) {
+    table.inventory {
+      display: table;
+      table-layout: fixed;
+    }
+    th:nth-child(4) {
+      width: 29%;
+    }
+    th:nth-child(5) {
+      width: 11%;
+    }
+    th:last-child {
+      width: 7.25rem;
+    }
+    th,
+    td {
+      overflow-wrap: break-word;
+    }
+    td code {
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

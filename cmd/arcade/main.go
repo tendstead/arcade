@@ -118,6 +118,12 @@ func main() {
 			log.Fatal(err)
 		}
 		cfg.Roots = []sources.Root{{ID: "demo", Path: dir}}
+		if err = os.WriteFile(filepath.Join(dir, "Library", "Second copy.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
+			log.Fatal(err)
+		}
+		if _, err = st.CreateSource(ctx, domain.Source{Name: "Example library", Kind: domain.SourceLocal, RootID: "demo", Subpath: "Library", Enabled: true}); err != nil {
+			log.Fatal(err)
+		}
 	}
 	mux := http.NewServeMux()
 	api := httpapi.New(st)

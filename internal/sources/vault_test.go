@@ -113,6 +113,12 @@ func TestManagedSFTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer fs.Close()
+	loc := &Location{ctx: ctx, base: root, remote: fs}
+	remoteFile, rsig, rerr := loc.Inspect("example.txt")
+	localFile, lsig, lerr := (&Location{ctx: ctx, base: root}).Inspect("example.txt")
+	if rerr != nil || lerr != nil || rsig == "" || rsig != lsig || *remoteFile.SizeBytes != *localFile.SizeBytes {
+		t.Fatalf("cross-source comparison: %v %v", rerr, lerr)
+	}
 	items, err := ScanRemote(ctx, fs, root, "")
 	if err != nil || len(items) != 1 {
 		t.Fatalf("scan %v %v", items, err)

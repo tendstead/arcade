@@ -75,3 +75,13 @@ Use Settings → Storage as an administrator. The loopback demo provides a tempo
 - Scans are manual. Disabling a source blocks new tests, scans, imports and file requests for that source. Active transfers are unaffected. Choose a new source for a new location. File moves are outside this batch.
 
 Test against disposable directories first. Network access from the service should be restricted to trusted storage endpoints. SFTP path checks cannot protect against a hostile server or concurrent remote file replacement.
+
+## Inventory review
+
+Apply migration 007 before starting an existing PostgreSQL catalog. In the demo, sign in as Admin, open Inventory and scan **Example library**. Import **Example.txt** under a new title. Compare **Second copy.txt**, select the match and review both locations. Cancel to keep the original binding, import the second file as another edition, or confirm to change the catalog link. None of these actions changes a file.
+
+- Scan pages process up to 200 entries or folder completions. A folder appears after its contents. Continue with **Load next page**. One in-memory continuation per source expires after 15 minutes of inactivity, a new scan or a restart. Refreshing the page requires starting again. Each directory listing is read as a unit, so memory use still depends on the largest directory.
+- Imported files get a private comparison sample. Ordinary scans only read metadata for unchanged, available files with evidence. A sample covers at most 320 KiB. No full integrity or uniqueness guarantee is implied. Comparison and confirmation each reread the target. Empty files and directories do not produce sampled matches.
+- Sizes exclude skipped links, saves and special files. Incomplete totals show a lower bound. Folder imports initially inspect up to 2,000 entries. Scans descend at most six levels. Use a narrower source to inspect deeper subtrees.
+- A completed scan can mark a linked file missing. An offline source is unavailable. After reconnecting or re-enabling a source, scan it again. A detected replacement blocks downloads until reviewed. Restore the original and scan again or relink to a matching copy. File size and modification time alone cannot reveal every in-place change.
+- Relinking keeps the existing game, edition, reports and access rules. Anyone who could download the old edition can download the replacement. Confirm only after verifying the file and audience. No content is sent to metadata providers.

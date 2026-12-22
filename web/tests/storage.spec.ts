@@ -7,7 +7,8 @@ test('admin creates a local source and pins an SSH profile without dialing', asy
   await signIn(page.request);
   const probes: string[] = [];
   page.on('request', (req) => {
-    if (/\/(test|scan)$/.test(req.url())) probes.push(req.url());
+    if (/\/(test|scan|review|compare|relink)$/.test(req.url()))
+      probes.push(req.url());
   });
   await page.goto('/#/settings');
   await page.getByRole('button', { name: 'Storage', exact: true }).click();
@@ -37,4 +38,61 @@ test('admin creates a local source and pins an SSH profile without dialing', asy
   await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(dialog).toHaveCount(0);
   expect(probes).toHaveLength(1);
+});
+
+test('Inbox compares a copy and only switches the stored path after confirmation', async ({
+  page
+}) => {
+  await signIn(page.request);
+  const [root] = await (await page.request.get('/api/sources/roots')).json();
+  const src = await (
+    await page.request.post('/api/sources', {
+      data: {
+        name: 'Review fixtures',
+        kind: 'local',
+        root_id: root.id,
+        subpath: 'Library',
+        enabled: true
+      }
+    })
+  ).json();
+  await page.goto('/#/inventory');
+  await page.getByLabel('Source to scan').selectOption(src.id);
+  await page.getByRole('button', { name: 'Scan for games' }).click();
+  await page
+    .getByLabel('New game title for original.txt')
+    .fill('Review archive');
+  const item = page
+    .locator('li')
+    .filter({ has: page.getByLabel('New game title for original.txt') })
+    .last();
+  await item.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByLabel('New game title for original.txt')).toHaveCount(
+    0
+  );
+  await page.reload();
+  await page.getByLabel('Source to scan').selectOption(src.id);
+  await page.getByRole('button', { name: 'Scan for games' }).click();
+  await page.getByRole('button', { name: /Compare copy.txt/ }).click();
+  await page.getByRole('radio').first().check();
+  await page.getByRole('button', { name: /Review relink/ }).click();
+  const saved = async () =>
+    (await (await page.request.get('/api/inventory')).json()).find(
+      (r: { source_id: string }) => r.source_id === src.id
+    );
+  const before = await saved();
+  expect(before.rel_path).toBe('original.txt');
+  expect(before.size_bytes).toBe(7);
+  expect(before.sample).toBeUndefined();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Relink catalog entry' })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await saved()).toMatchObject({
+    id: before.id,
+    game_id: before.game_id,
+    rel_path: 'copy.txt',
+    availability: 'available'
+  });
 });

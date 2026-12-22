@@ -102,7 +102,7 @@ func (f *SFTPFS) ReadDir(ctx context.Context, p string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(infos))
 	for _, fi := range infos {
-		out = append(out, Entry{Name: fi.Name(), IsDir: fi.IsDir(), Size: fi.Size(), Mode: fi.Mode()})
+		out = append(out, Entry{Mtime: fi.ModTime().UnixNano(), Name: fi.Name(), IsDir: fi.IsDir(), Size: fi.Size(), Mode: fi.Mode()})
 	}
 	return out, nil
 }
@@ -129,10 +129,13 @@ func (f *SFTPFS) Stat(ctx context.Context, p string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return Entry{Name: fi.Name(), IsDir: fi.IsDir(), Size: fi.Size(), Mode: fi.Mode()}, nil
+	return Entry{Mtime: fi.ModTime().UnixNano(), Name: fi.Name(), IsDir: fi.IsDir(), Size: fi.Size(), Mode: fi.Mode()}, nil
 }
 
 func (f *SFTPFS) Open(ctx context.Context, p string) (io.ReadCloser, error) {
+	return f.openFile(ctx, p)
+}
+func (f *SFTPFS) openFile(ctx context.Context, p string) (*sftp.File, error) {
 	ctx, cancel := context.WithTimeout(ctx, OpTimeout)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { f.ssh.Close() })

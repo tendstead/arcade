@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+
 	"io"
 	"mime"
 	"net/http"
@@ -21,6 +22,9 @@ func (s *Server) registerSources(mux *http.ServeMux) {
 	s.route(mux, "DELETE /api/sources/profiles/{id}", s.manageProfile)
 	s.route(mux, "POST /api/sources/profiles/{profile}/test", s.testStorage)
 	s.route(mux, "POST /api/sources/{id}/test", s.testStorage)
+	s.route(mux, "POST /api/sources/{id}/review", s.reviewSource)
+	s.route(mux, "POST /api/sources/{id}/compare", s.compareSource)
+	s.route(mux, "POST /api/sources/{id}/relink", s.compareSource)
 	s.route(mux, "GET /api/sources/roots", s.listRoots)
 	s.route(mux, "GET /api/sources/profiles", s.listProfiles)
 	s.route(mux, "GET /api/sources", s.listSources)
@@ -121,10 +125,22 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if !updated.Enabled {
+		delete(s.reviews, src.ID)
+		if err = s.unavailable(r.Context(), src.ID); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) {
+	delete(s.reviews, r.PathValue("id"))
+	if err := s.unavailable(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if err := s.Store.DeleteSource(r.Context(), r.PathValue("id")); err != nil {
 		writeErr(w, err)
 		return
@@ -206,15 +222,13 @@ type importRequest struct {
 }
 
 func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
-	src, err := s.Store.GetSource(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, err)
+	ctx, cancel := context.WithTimeout(r.Context(), sources.OpTimeout)
+	defer cancel()
+	src, loc, ok := s.location(w, r.WithContext(ctx))
+	if !ok {
 		return
 	}
-	if !src.Enabled {
-		problem(w, 409, "Source disabled")
-		return
-	}
+	defer loc.Close()
 	var req importRequest
 	if !decode(w, r, &req) {
 		return
@@ -223,12 +237,19 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if req.Kind == "" {
-		req.Kind = domain.KindUnknown
+	candidate, sig, err := loc.Inspect(req.RelPath)
+	if err != nil {
+		problem(w, 502, storageMessage(err))
+		return
 	}
-	// Verify the candidate still exists (read-only stat) before cataloguing.
-	if err := s.verifyCandidate(r.Context(), src, req.RelPath); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": storageMessage(err)})
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = path.Base(req.RelPath)
+	}
+	dist := domain.Distribution{Label: label, Kind: candidate.Kind, SourceID: src.ID}
+	observe(&dist, candidate, sig)
+	if err = domain.ValidateDistribution(&dist); err != nil {
+		writeErr(w, err)
 		return
 	}
 	gameID := req.GameID
@@ -247,47 +268,13 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	label := strings.TrimSpace(req.Label)
-	if label == "" {
-		label = path.Base(req.RelPath)
-	}
-	d, err := s.Store.AddDistribution(r.Context(), domain.Distribution{
-		GameID: gameID, Label: label, Kind: req.Kind, RelPath: req.RelPath, SourceID: src.ID,
-	})
+	dist.GameID = gameID
+	d, err := s.Store.AddDistribution(r.Context(), dist)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, d)
-}
-
-func (s *Server) verifyCandidate(ctx context.Context, src domain.Source, rel string) error {
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			return errors.New("allowlisted root no longer configured")
-		}
-		_, _, err := sources.ResolveLocal(root.Path, src.Subpath, rel)
-		return err
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			return errors.New("SSH profile no longer configured")
-		}
-		fs, err := sources.ConnectSFTP(ctx, prof)
-		if err != nil {
-			return err
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, rel)
-		if err != nil {
-			return err
-		}
-		_, err = fs.Stat(ctx, target)
-		return err
-	}
-	return domain.ErrInvalid
 }
 
 // resolveDistribution returns the source + distribution, or writes an error.
@@ -308,6 +295,10 @@ func (s *Server) resolveDistribution(w http.ResponseWriter, r *http.Request) (do
 	}
 	if !src.Enabled {
 		problem(w, 409, "Source disabled")
+		return domain.Source{}, domain.Distribution{}, false
+	}
+	if d.Availability != "" && d.Availability != "available" {
+		problem(w, 409, "File unavailable or changed. Rescan in Inventory.")
 		return domain.Source{}, domain.Distribution{}, false
 	}
 	return src, d, true

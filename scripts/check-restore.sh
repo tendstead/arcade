@@ -16,6 +16,7 @@ pg_restore --exit-on-error -U "$POSTGRES_USER" -d restored_catalog /tmp/before-a
 for db in legacy_catalog restored_catalog; do
   psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$db" <<'SQL'
 \i 006_access.sql
+\i 007_inventory.sql
 DO $$
 BEGIN
  IF NOT EXISTS (SELECT FROM games WHERE title='Preserved') OR EXISTS (SELECT FROM collection_games)

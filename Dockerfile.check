@@ -24,6 +24,7 @@ COPY --chmod=755 scripts/check-restore.sh /docker-entrypoint-initdb.d/zz_restore
 
 FROM chromium AS browser
 RUN mkdir -m 0700 /tmp/fixture-keys /tmp/fixture-games && mkdir /tmp/fixture-games/Library
+RUN cd /tmp/fixture-games/Library && printf 'fixture' > original.txt && cp original.txt copy.txt
 ENV ARCADE_SSH_DIR=/tmp/fixture-keys ARCADE_ALLOWED_ROOTS=/tmp/fixture-games
 WORKDIR /app
 COPY --from=tools /app/arcade ./

@@ -1,16 +1,14 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import {
-    formatSize,
     isSafeRelPath,
-    kindLabel,
-    type Candidate,
     type Game,
     type Root,
     type Source,
     type SourceCapabilities,
     type SshProfile
   } from '../lib/types';
+  import ScanReview from './ScanReview.svelte';
   import SshProfiles from './SshProfiles.svelte';
 
   let { onImported }: { onImported?: () => void } = $props();
@@ -29,11 +27,7 @@
   let submitting = $state(false);
   let scanning = $state('');
   let testingId = $state('');
-  let candidates = $state<{ sourceId: string; items: Candidate[] } | null>(
-    null
-  );
-  let importGame = $state<Record<string, string>>({});
-  let importTitle = $state<Record<string, string>>({});
+  let scanTarget = $state<{ sourceId: string; requestId: number } | null>(null);
 
   async function load() {
     try {
@@ -108,7 +102,7 @@
   async function toggle(src: Source) {
     try {
       await api.updateSource(src.id, { ...src, enabled: !src.enabled });
-      if (candidates?.sourceId === src.id) candidates = null;
+      if (scanTarget?.sourceId === src.id) scanTarget = null;
       notice = '';
       error = '';
       await load();
@@ -125,7 +119,7 @@
       return;
     try {
       await api.deleteSource(src.id);
-      if (candidates?.sourceId === src.id) candidates = null;
+      if (scanTarget?.sourceId === src.id) scanTarget = null;
       notice = `Removed source “${src.name}”.`;
       await load();
     } catch (e) {
@@ -145,44 +139,15 @@
       testingId = '';
     }
   }
-  async function scan(src: Source) {
+  function scan(src: Source) {
     scanning = src.id;
-    candidates = null;
-    importGame = {};
-    importTitle = {};
     notice = '';
     error = '';
-    try {
-      candidates = { sourceId: src.id, items: await api.scanSource(src.id) };
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Scan failed';
-    } finally {
-      scanning = '';
-    }
-  }
-  async function importCandidate(c: Candidate) {
-    const current = candidates;
-    if (!current) return;
-    const choice = importGame[c.rel_path] ?? 'new';
-    try {
-      await api.importCandidate(current.sourceId, {
-        rel_path: c.rel_path,
-        kind: c.kind,
-        ...(choice === 'new'
-          ? { title: importTitle[c.rel_path] ?? '' }
-          : { game_id: choice })
-      });
-      if (candidates?.sourceId !== current.sourceId) return;
-      candidates = {
-        ...candidates,
-        items: candidates.items.map((x) =>
-          x.rel_path === c.rel_path ? { ...x, already_associated: true } : x
-        )
-      };
-      onImported?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Import failed';
-    }
+    scanTarget = {
+      sourceId: src.id,
+      requestId: (scanTarget?.requestId ?? 0) + 1
+    };
+    scanning = '';
   }
 </script>
 
@@ -305,61 +270,13 @@
   </ul>
 {/if}
 
-{#if candidates}
-  <section aria-labelledby="cand-h">
-    <h4 id="cand-h">
-      Scan results — preview only, nothing is imported until you choose
-    </h4>
-    {#if candidates.items.length === 0}<p class="muted">No candidates found.</p>
-    {:else}
-      <table class="inventory">
-        <thead>
-          <tr>
-            <th>Path</th><th>Kind</th><th>Size</th><th>Associate with</th><th
-            ></th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each candidates.items as c (c.rel_path)}
-            <tr>
-              <td>
-                <code>{c.rel_path}</code>{#if c.already_associated}
-                  <span class="badge">already in catalog</span>{/if}
-              </td>
-              <td>{kindLabel(c.kind)}</td>
-              <td>{c.is_dir ? '—' : formatSize(c.size_bytes)}</td>
-              <td>
-                <select
-                  value={importGame[c.rel_path] ?? 'new'}
-                  onchange={(e) =>
-                    (importGame[c.rel_path] = e.currentTarget.value)}
-                  aria-label="Game for {c.rel_path}"
-                >
-                  <option value="new">New game…</option>
-                  {#each games as g (g.id)}<option value={g.id}>
-                      {g.title}
-                    </option>{/each}
-                </select>
-                {#if (importGame[c.rel_path] ?? 'new') === 'new'}<input
-                    value={importTitle[c.rel_path] ?? ''}
-                    oninput={(e) =>
-                      (importTitle[c.rel_path] = e.currentTarget.value)}
-                    placeholder="New game title"
-                    aria-label="New game title for {c.rel_path}"
-                  />{/if}
-              </td>
-              <td>
-                <button type="button" onclick={() => importCandidate(c)}>
-                  Import
-                </button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
-  </section>
-{/if}
+{#if scanTarget}{#key scanTarget.requestId}<ScanReview
+      sourceId={scanTarget!.sourceId}
+      sourceName={sources.find((s) => s.id === scanTarget!.sourceId)?.name}
+      {games}
+      requestId={scanTarget!.requestId}
+      onImported={() => onImported?.()}
+    />{/key}{/if}
 
 {#if capabilities?.managed_ssh || profiles.length}
   <SshProfiles

@@ -84,6 +84,11 @@ type GuideLink struct {
 }
 
 type Distribution struct {
+	Availability  string `json:"availability,omitempty"`
+	PartialBytes  *int64 `json:"partial_bytes,omitempty"`
+	Sample        string `json:"-"`
+	ObservedMtime int64  `json:"-"`
+
 	ID                 string      `json:"id"`
 	GameID             string      `json:"game_id"`
 	Label              string      `json:"label"`
@@ -165,6 +170,7 @@ type Settings struct {
 
 // InventoryRow is one distribution joined with its game, for the Inventory view.
 type InventoryRow struct {
+	SourceName string `json:"source_name,omitempty"`
 	Distribution
 	GameTitle   string `json:"game_title"`
 	Status      string `json:"status"` // untested | failed | launches | playable | verified (best report)

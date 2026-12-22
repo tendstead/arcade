@@ -2,7 +2,6 @@ import type {
   Account,
   AccessData,
   BrowseEntry,
-  Candidate,
   Collection,
   Distribution,
   Game,
@@ -16,6 +15,7 @@ import type {
   Settings,
   Source,
   SshProfile,
+  ReviewPage,
   Summary,
   WebBuild
 } from './types';
@@ -159,8 +159,24 @@ export const api = {
     }),
   deleteSource: (id: string) =>
     req<void>(`/api/sources/${id}`, { method: 'DELETE' }),
-  scanSource: (id: string) =>
-    req<Candidate[]>(`/api/sources/${id}/scan`, { method: 'POST' }),
+  reviewSource: (id: string, cursor?: string) =>
+    req<ReviewPage>(`/api/sources/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify(cursor ? { cursor } : {})
+    }),
+  compareSource: (id: string, relPath: string) =>
+    req<InventoryRow[]>(`/api/sources/${id}/compare`, {
+      method: 'POST',
+      body: JSON.stringify({ rel_path: relPath })
+    }),
+  relinkSource: (
+    id: string,
+    body: { rel_path: string; distribution_id: string; updated_at: string }
+  ) =>
+    req<Distribution>(`/api/sources/${id}/relink`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
   importCandidate: (
     id: string,
     body: {

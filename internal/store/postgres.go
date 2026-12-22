@@ -98,7 +98,7 @@ func (p *PostgresStore) GetGame(ctx context.Context, id string) (domain.GameDeta
 		return domain.GameDetail{}, err
 	}
 	d := domain.GameDetail{Game: g, Distributions: []domain.Distribution{}, Reports: []domain.Report{}}
-	rows, err := p.db.QueryContext(ctx, `SELECT id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at FROM distributions WHERE game_id=$1 ORDER BY label`, id)
+	rows, err := p.db.QueryContext(ctx, `SELECT id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at,availability,partial_bytes,sample,observed_mtime FROM distributions WHERE game_id=$1 ORDER BY label`, id)
 	if err != nil {
 		return d, err
 	}
@@ -132,7 +132,7 @@ func scanDist(row interface{ Scan(...any) error }) (domain.Distribution, error) 
 	var d domain.Distribution
 	var size sql.NullInt64
 	var checklist, done, links []byte
-	err := row.Scan(&d.ID, &d.GameID, &d.Label, &d.Kind, &d.RelPath, &size, &d.Version, &d.PatchNotes, &d.ModNotes, &checklist, &done, &d.Runtime, &d.KnownIssues, &d.CompatibilityNotes, &links, &d.Notes, &d.SourceID, &d.WebURL, &d.WebBuildID, &d.CreatedAt, &d.UpdatedAt)
+	err := row.Scan(&d.ID, &d.GameID, &d.Label, &d.Kind, &d.RelPath, &size, &d.Version, &d.PatchNotes, &d.ModNotes, &checklist, &done, &d.Runtime, &d.KnownIssues, &d.CompatibilityNotes, &links, &d.Notes, &d.SourceID, &d.WebURL, &d.WebBuildID, &d.CreatedAt, &d.UpdatedAt, &d.Availability, &d.PartialBytes, &d.Sample, &d.ObservedMtime)
 	if err != nil {
 		return d, err
 	}
@@ -207,7 +207,7 @@ func (p *PostgresStore) AddDistribution(ctx context.Context, d domain.Distributi
 	done, _ := json.Marshal(d.ChecklistDone)
 	links, _ := json.Marshal(d.Links)
 	now := time.Now().UTC()
-	err := p.db.QueryRowContext(ctx, `INSERT INTO distributions(id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, newID(), d.GameID, d.Label, d.Kind, d.RelPath, size, d.Version, d.PatchNotes, d.ModNotes, checklist, done, d.Runtime, d.KnownIssues, d.CompatibilityNotes, links, d.Notes, d.SourceID, d.WebURL, d.WebBuildID, now, now).Scan(&d.ID)
+	err := p.db.QueryRowContext(ctx, `INSERT INTO distributions(id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at,availability,partial_bytes,sample,observed_mtime) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING id`, newID(), d.GameID, d.Label, d.Kind, d.RelPath, size, d.Version, d.PatchNotes, d.ModNotes, checklist, done, d.Runtime, d.KnownIssues, d.CompatibilityNotes, links, d.Notes, d.SourceID, d.WebURL, d.WebBuildID, now, now, d.Availability, d.PartialBytes, d.Sample, d.ObservedMtime).Scan(&d.ID)
 	if err != nil {
 		if isFK(err) {
 			return d, domain.ErrNotFound
@@ -229,7 +229,7 @@ func (p *PostgresStore) UpdateDistribution(ctx context.Context, d domain.Distrib
 	checklist, _ := json.Marshal(d.Checklist)
 	done, _ := json.Marshal(d.ChecklistDone)
 	links, _ := json.Marshal(d.Links)
-	res, err := p.db.ExecContext(ctx, `UPDATE distributions SET label=$2,kind=$3,rel_path=$4,size_bytes=$5,version=$6,patch_notes=$7,mod_notes=$8,checklist=$9,checklist_done=$10,runtime=$11,known_issues=$12,compatibility_notes=$13,links=$14,notes=$15,source_id=$16,web_url=$17,web_build_id=$18,updated_at=$19 WHERE id=$1`, d.ID, d.Label, d.Kind, d.RelPath, size, d.Version, d.PatchNotes, d.ModNotes, checklist, done, d.Runtime, d.KnownIssues, d.CompatibilityNotes, links, d.Notes, d.SourceID, d.WebURL, d.WebBuildID, time.Now().UTC())
+	res, err := p.db.ExecContext(ctx, `UPDATE distributions SET label=$2,kind=$3,rel_path=$4,size_bytes=$5,version=$6,patch_notes=$7,mod_notes=$8,checklist=$9,checklist_done=$10,runtime=$11,known_issues=$12,compatibility_notes=$13,links=$14,notes=$15,source_id=$16,web_url=$17,web_build_id=$18,updated_at=$19,availability=$20,partial_bytes=$21,sample=$22,observed_mtime=$23 WHERE id=$1`, d.ID, d.Label, d.Kind, d.RelPath, size, d.Version, d.PatchNotes, d.ModNotes, checklist, done, d.Runtime, d.KnownIssues, d.CompatibilityNotes, links, d.Notes, d.SourceID, d.WebURL, d.WebBuildID, time.Now().UTC(), d.Availability, d.PartialBytes, d.Sample, d.ObservedMtime)
 	if err != nil {
 		return d, err
 	}
@@ -297,7 +297,7 @@ func contains(s, sub string) bool {
 }
 
 func (p *PostgresStore) Inventory(ctx context.Context) ([]domain.InventoryRow, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT d.id,d.game_id,d.label,d.kind,d.rel_path,d.size_bytes,d.version,d.patch_notes,d.mod_notes,d.checklist,d.checklist_done,d.runtime,d.known_issues,d.compatibility_notes,d.links,d.notes,d.source_id,d.web_url,d.web_build_id,d.created_at,d.updated_at,g.title FROM distributions d JOIN games g ON g.id=d.game_id ORDER BY g.title, d.label`)
+	rows, err := p.db.QueryContext(ctx, `SELECT d.id,d.game_id,d.label,d.kind,d.rel_path,d.size_bytes,d.version,d.patch_notes,d.mod_notes,d.checklist,d.checklist_done,d.runtime,d.known_issues,d.compatibility_notes,d.links,d.notes,d.source_id,d.web_url,d.web_build_id,d.created_at,d.updated_at,d.availability,d.partial_bytes,d.sample,d.observed_mtime,g.title FROM distributions d JOIN games g ON g.id=d.game_id ORDER BY g.title, d.label`)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func (p *PostgresStore) Inventory(ctx context.Context) ([]domain.InventoryRow, e
 		var row domain.InventoryRow
 		var size sql.NullInt64
 		var checklist, done, links []byte
-		if err := rows.Scan(&row.ID, &row.GameID, &row.Label, &row.Kind, &row.RelPath, &size, &row.Version, &row.PatchNotes, &row.ModNotes, &checklist, &done, &row.Runtime, &row.KnownIssues, &row.CompatibilityNotes, &links, &row.Notes, &row.SourceID, &row.WebURL, &row.WebBuildID, &row.CreatedAt, &row.UpdatedAt, &row.GameTitle); err != nil {
+		if err := rows.Scan(&row.ID, &row.GameID, &row.Label, &row.Kind, &row.RelPath, &size, &row.Version, &row.PatchNotes, &row.ModNotes, &checklist, &done, &row.Runtime, &row.KnownIssues, &row.CompatibilityNotes, &links, &row.Notes, &row.SourceID, &row.WebURL, &row.WebBuildID, &row.CreatedAt, &row.UpdatedAt, &row.Availability, &row.PartialBytes, &row.Sample, &row.ObservedMtime, &row.GameTitle); err != nil {
 			return nil, err
 		}
 		if size.Valid {
@@ -322,24 +322,28 @@ func (p *PostgresStore) Inventory(ctx context.Context) ([]domain.InventoryRow, e
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Status per distribution from reports.
-	for i := range out {
-		var results []string
-		var count int
-		rrows, err := p.db.QueryContext(ctx, `SELECT result FROM reports WHERE distribution_id=$1`, out[i].ID)
-		if err != nil {
+	// The Inbox refreshes this list per page. Fetch all report statuses
+	// in one round trip instead of querying separately for every edition.
+	reports, err := p.db.QueryContext(ctx, "SELECT distribution_id,result FROM reports")
+	if err != nil {
+		return nil, err
+	}
+	defer reports.Close()
+	byID := map[string][]string{}
+	for reports.Next() {
+		var id, result string
+		if err := reports.Scan(&id, &result); err != nil {
 			return nil, err
 		}
-		for rrows.Next() {
-			var r string
-			if err := rrows.Scan(&r); err == nil {
-				results = append(results, r)
-				count++
-			}
-		}
-		rrows.Close()
+		byID[id] = append(byID[id], result)
+	}
+	if err := reports.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		results := byID[out[i].ID]
 		out[i].Status = domain.BestStatus(results)
-		out[i].ReportCount = count
+		out[i].ReportCount = len(results)
 	}
 	if out == nil {
 		out = []domain.InventoryRow{}
@@ -371,7 +375,7 @@ func (p *PostgresStore) UpdateSettings(ctx context.Context, s domain.Settings) (
 }
 
 func (p *PostgresStore) GetDistribution(ctx context.Context, id string) (domain.Distribution, error) {
-	d, err := scanDist(p.db.QueryRowContext(ctx, `SELECT id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at FROM distributions WHERE id=$1`, id))
+	d, err := scanDist(p.db.QueryRowContext(ctx, `SELECT id,game_id,label,kind,rel_path,size_bytes,version,patch_notes,mod_notes,checklist,checklist_done,runtime,known_issues,compatibility_notes,links,notes,source_id,web_url,web_build_id,created_at,updated_at,availability,partial_bytes,sample,observed_mtime FROM distributions WHERE id=$1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Distribution{}, domain.ErrNotFound
 	}

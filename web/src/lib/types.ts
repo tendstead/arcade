@@ -20,6 +20,9 @@ export interface GuideLink {
   url: string;
 }
 
+export type Availability =
+  'available' | 'missing' | 'unavailable' | 'changed' | 'unknown';
+
 export interface Distribution {
   id: string;
   game_id: string;
@@ -27,6 +30,10 @@ export interface Distribution {
   kind: string;
   rel_path: string;
   size_bytes?: number;
+  /** Lower bound only, present when size_bytes is absent (partial scan). */
+  partial_bytes?: number;
+  availability?: Availability;
+  source_name?: string;
   version?: string;
   patch_notes?: string;
   mod_notes?: string;
@@ -91,7 +98,15 @@ export interface Candidate {
   is_dir: boolean;
   kind: string;
   size_bytes?: number;
+  /** Lower bound only, present when size_bytes is absent (partial scan). */
+  partial_bytes?: number;
   already_associated?: boolean;
+}
+
+export interface ReviewPage {
+  items: Candidate[];
+  /** Absent when the scan is complete. */
+  cursor?: string;
 }
 
 export interface BrowseEntry {
@@ -268,6 +283,32 @@ export const RESULTS = [
 
 export function kindLabel(kind: string): string {
   return KINDS.find(([k]) => k === kind)?.[1] ?? 'Unknown';
+}
+
+export function availabilityLabel(a?: Availability | string): string {
+  return (
+    (
+      {
+        available: 'Available',
+        missing: 'Missing',
+        unavailable: 'Unavailable',
+        changed: 'Changed',
+        unknown: 'Unknown'
+      } as Record<string, string>
+    )[a ?? 'unknown'] ?? 'Unknown'
+  );
+}
+
+/** Observed size: exact when known, otherwise a partial lower bound. */
+export function formatObservedSize(
+  sizeBytes?: number,
+  partialBytes?: number
+): string {
+  if (sizeBytes !== undefined && sizeBytes !== null)
+    return formatSize(sizeBytes);
+  if (partialBytes !== undefined && partialBytes !== null)
+    return `≥ ${formatSize(partialBytes)} (partial)`;
+  return 'Size unknown';
 }
 
 export function formatSize(bytes?: number): string {

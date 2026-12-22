@@ -304,6 +304,11 @@ func (s *Server) visibleRows(r *http.Request) ([]domain.InventoryRow, error) {
 		return nil, err
 	}
 	p := user(r)
+	if p.Role == "admin" {
+		if err := s.sourceNames(r.Context(), rows); err != nil {
+			return nil, err
+		}
+	}
 	out := []domain.InventoryRow{}
 	for _, row := range rows {
 		if p.CanSee(row.GameID) {

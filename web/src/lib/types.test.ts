@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  availabilityLabel,
+  formatObservedSize,
   formatSize,
   isPlausibleSha256Fingerprint,
   isSafeRelPath,
@@ -23,6 +25,17 @@ describe('helpers', () => {
     expect(isPlausibleSha256Fingerprint(`SHA256:${bare}`)).toBe(true);
     expect(isPlausibleSha256Fingerprint('md5:abc')).toBe(false);
     expect(isPlausibleSha256Fingerprint('')).toBe(false);
+  });
+  it('shows partial sizes as lower bounds and exact sizes first', () => {
+    expect(formatObservedSize(undefined, 2048)).toBe('≥ 2.0 KB (partial)');
+    expect(formatObservedSize(1024, 512)).toBe('1.0 KB');
+    expect(formatObservedSize(undefined, undefined)).toBe('Size unknown');
+  });
+  it('labels availability honestly', () => {
+    expect(availabilityLabel('available')).toBe('Available');
+    expect(availabilityLabel('changed')).toBe('Changed');
+    expect(availabilityLabel(undefined)).toBe('Unknown');
+    expect(availabilityLabel('bogus')).toBe('Unknown');
   });
   it('labels kinds', () => {
     expect(kindLabel('image')).toBe('Mount image');

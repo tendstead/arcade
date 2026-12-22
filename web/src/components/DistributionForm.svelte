@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import {
+    formatObservedSize,
     isSafeGuideURL,
     isSafeRelPath,
     isSafeWebURL,
@@ -50,7 +51,6 @@
   let label = $state(initial?.label ?? '');
   let kind = $state(initial?.kind ?? 'unknown');
   let relPath = $state(initial?.rel_path ?? '');
-  let size = $state(initial?.size_bytes?.toString() ?? '');
   let version = $state(initial?.version ?? '');
   let patchNotes = $state(initial?.patch_notes ?? '');
   let modNotes = $state(initial?.mod_notes ?? '');
@@ -117,8 +117,9 @@
         : initial?.web_url || undefined,
       web_build_id: webGamesEnabled
         ? webBuildId || undefined
-        : initial?.web_build_id || undefined,
-      size_bytes: size ? Number(size) : undefined
+        : initial?.web_build_id || undefined
+      // Size is server-observed (including partial lower bounds) and is
+      // never entered by hand, on creation or on edit.
     };
   }
   function validate(): boolean {
@@ -194,14 +195,12 @@
         placeholder="Library/Game/setup.exe"
       />
     </label>
-    <label>
-      Size in bytes (blank = unknown) <input
-        type="number"
-        min="0"
-        readonly={isEdit}
-        bind:value={size}
-      />
-    </label>
+    <p class="muted">
+      {#if initial?.source_id}{formatObservedSize(
+          initial.size_bytes,
+          initial.partial_bytes
+        )}{:else}Use Inventory to associate files and measure their size.{/if}
+    </p>
     <label>
       Version / patch <input bind:value={version} />
     </label>

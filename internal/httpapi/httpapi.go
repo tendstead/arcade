@@ -19,6 +19,7 @@ import (
 )
 
 type Server struct {
+	reviews         map[string]*scanSession
 	Access          *access.Directory
 	writes, loginMu sync.Mutex
 	window          time.Time
@@ -173,6 +174,7 @@ func (s *Server) addDistribution(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "Import linked files through a source")
 		return
 	}
+	d.SizeBytes, d.PartialBytes, d.Availability = nil, nil, ""
 	d.GameID = r.PathValue("id")
 	created, err := s.Store.AddDistribution(r.Context(), d)
 	if err != nil {
@@ -201,7 +203,12 @@ func (s *Server) updateDistribution(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "Cannot change storage binding")
 		return
 	}
-	d.SizeBytes = old.SizeBytes
+	d.SizeBytes, d.PartialBytes, d.Availability = old.SizeBytes, old.PartialBytes, old.Availability
+	d.Sample, d.ObservedMtime = old.Sample, old.ObservedMtime
+	if old.SourceID != "" && (old.Kind == domain.KindDirectory) != (d.Kind == domain.KindDirectory) {
+		problem(w, 403, "Cannot change physical type")
+		return
+	}
 	if user(r).Role != "admin" {
 		d.WebURL = old.WebURL
 		d.WebBuildID = old.WebBuildID

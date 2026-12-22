@@ -173,6 +173,8 @@ func LoadProfiles(file string) ([]Profile, error) {
 
 // Candidate is one discovered entry, relative to the source root/base.
 type Candidate struct {
+	PartialBytes      *int64 `json:"partial_bytes,omitempty"`
+	Mtime             int64  `json:"-"`
 	RelPath           string `json:"rel_path"`
 	Name              string `json:"name"`
 	IsDir             bool   `json:"is_dir"`
@@ -183,6 +185,7 @@ type Candidate struct {
 
 // Entry is a remote (SFTP) directory entry.
 type Entry struct {
+	Mtime int64
 	Name  string
 	IsDir bool
 	Size  int64

@@ -3,7 +3,8 @@
   import '@tendstead/ui/theme.css';
   import { api, bindAccount } from './lib/api';
   import {
-    formatSize,
+    availabilityLabel,
+    formatObservedSize,
     isSafeArtworkURL,
     isSafeGuideURL,
     isSafeWebURL,
@@ -482,6 +483,7 @@
     {/if}
   {:else if route.name === 'inventory'}
     <InventoryView
+      {isAdmin}
       showUntestedFirst={settings.show_untested_first}
       onOpenGame={(id, distId) =>
         navigate(`#/games/${id}?dist=${encodeURIComponent(distId)}`)}
@@ -586,9 +588,12 @@
           <section class="panel" aria-label={`Installation for ${d.label}`}>
             <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
             <p>
-              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
-                ? ` · v${d.version}`
-                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
+              <code>{d.rel_path}</code> · {formatObservedSize(
+                d.size_bytes,
+                d.partial_bytes
+              )}{d.version ? ` · v${d.version}` : ''}{d.runtime
+                ? ` · ${d.runtime}`
+                : ''}
             </p>
             {#if d.checklist?.length}
               <fieldset class="guide">
@@ -641,9 +646,12 @@
           >
             <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
             <p>
-              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
-                ? ` · v${d.version}`
-                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
+              <code>{d.rel_path}</code> · {formatObservedSize(
+                d.size_bytes,
+                d.partial_bytes
+              )}{d.version ? ` · v${d.version}` : ''}{d.runtime
+                ? ` · ${d.runtime}`
+                : ''}
             </p>
             {#if webEnabled && isAdmin && d.web_url && isSafeWebURL(d.web_url)}<p>
                 <a href={d.web_url} target="_blank" rel="noopener noreferrer">
@@ -667,7 +675,11 @@
                     : ''}
                 </a> <span class="muted">(isolated origin, single-player)</span>
               </p>{/if}
-            {#if d.source_id}
+            {#if d.source_id && d.availability && d.availability !== 'available'}
+              <p>
+                {availabilityLabel(d.availability)} · Check the source in Inventory.
+              </p>
+            {:else if d.source_id}
               <nav class="action-group" aria-label="Download for {d.label}">
                 {#if d.kind === 'directory'}<button
                     type="button"
