@@ -29,7 +29,6 @@ const (
 	MaxScanDepth   = 6
 	DialTimeout    = 10 * time.Second
 	OpTimeout      = 30 * time.Second
-	MaxDownload    = 64 << 30 // 64 GiB safety cap on a single streamed file
 )
 
 // Root is an operator-configured allowlisted local directory.

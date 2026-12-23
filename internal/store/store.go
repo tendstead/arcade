@@ -12,6 +12,13 @@ import (
 )
 
 type Store interface {
+	Backups(context.Context, BackupKey) (Archive, error)
+	ReplaceBackups(context.Context, BackupKey, string, Archive) (bool, error)
+	WebGames(context.Context, string) ([]domain.WebGame, error)
+	PutWebGame(context.Context, domain.WebGame, bool) error
+	PutPersonal(context.Context, string, string, domain.Personal) error
+	Personal(context.Context, string) ([]PersonalGame, error)
+	Outcomes(context.Context, string) ([]Outcome, error)
 	PutProgress(context.Context, string, string, domain.Progress) error
 	GameProgress(context.Context, string, string) (map[string][]domain.Progress, error)
 	ArtIndex(context.Context, string) (map[string]map[string]string, error)

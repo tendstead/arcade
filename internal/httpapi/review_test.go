@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,10 @@ func TestReviewCopiesMovesAndRecovery(t *testing.T) {
 	if err = os.Rename(old, filepath.Join(first, "renamed.zip")); err != nil {
 		t.Fatal(err)
 	}
+	doJSON(t, "POST", a+"/review", `{"top_level":true}`, 200)
+	if get(id).Availability != original.Availability || !get(id).UpdatedAt.Equal(original.UpdatedAt) {
+		t.Fatal("quick view changed availability")
+	}
 	doJSON(t, "POST", a+"/review", "{}", 200)
 	if get(id).Availability != "missing" {
 		t.Fatal("missing after rename")
@@ -122,5 +127,80 @@ func TestReviewCopiesMovesAndRecovery(t *testing.T) {
 		if w.Code != 403 {
 			t.Fatalf("member allowed %s", action)
 		}
+	}
+}
+
+func TestTopLevelPagination(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"App", "saves"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "App", "data.bin"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 202; i++ {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("demo-%03d.zip", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "App"), filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	s := New(store.NewMemory())
+	s.Sources = &sources.Config{Roots: []sources.Root{{ID: "fixture", Path: root}}}
+	ts := httptest.NewServer(asAdmin(t, s))
+	defer ts.Close()
+	base := ts.URL + "/api/sources"
+	src := doJSON(t, "POST", base, `{"name":"Sample","kind":"local","root_id":"fixture","enabled":true}`, 201)
+	base += "/" + src["id"].(string)
+	first := doJSON(t, "POST", base+"/review", `{"top_level":true}`, 200)
+	token := first["cursor"].(string)
+	doJSON(t, "POST", base+"/review", `{"cursor":"`+token+`"}`, 409)
+	second := doJSON(t, "POST", base+"/review", `{"top_level":true,"cursor":"`+token+`"}`, 200)
+	items := append(first["items"].([]any), second["items"].([]any)...)
+	if len(items) != 203 || second["cursor"] != nil {
+		t.Fatal("expected 203 top-level items")
+	}
+	for _, v := range items {
+		c := v.(map[string]any)
+		name := c["rel_path"].(string)
+		if name == "App" {
+			if c["size_bytes"] != nil || c["partial_bytes"] != nil {
+				t.Fatal("unexpected directory size")
+			}
+		} else if filepath.Ext(name) != ".zip" {
+			t.Fatal("unexpected candidate", name)
+		}
+	}
+	d := doJSON(t, "POST", base+"/import", `{"title":"Test","rel_path":"App"}`, 201)
+	if d["kind"] != "directory" || d["size_bytes"] != float64(7) {
+		t.Fatal("folder import failed")
+	}
+}
+
+func TestReviewNestedInstall(t *testing.T) {
+	root := t.TempDir()
+	deep := "App/data/assets/language/en/text"
+	if err := os.MkdirAll(filepath.Join(root, deep), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, deep, "demo.dat"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := sources.Config{Roots: []sources.Root{{ID: "fixture", Path: root}}}
+	loc, err := config.Location(t.Context(), domain.Source{Kind: "local", RootID: "fixture", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loc.Close()
+	items, done, err := sources.NewWalk("").Page(loc, 200)
+	if err != nil || !done || len(items) != 7 {
+		t.Fatalf("nested review: %v %d", err, len(items))
+	}
+	app := items[len(items)-1]
+	if app.RelPath != "App" || app.SizeBytes == nil || *app.SizeBytes != 7 || app.PartialBytes != nil {
+		t.Fatal("incorrect nested folder size")
 	}
 }

@@ -18,6 +18,9 @@ func newID() string {
 }
 
 type MemoryStore struct {
+	backups  map[BackupKey]Archive
+	webGames map[string]domain.WebGame
+	personal map[[2]string]domain.Personal
 	progress map[progressKey]domain.Progress
 	artwork  map[artKey]Image
 	mu       sync.RWMutex
@@ -127,6 +130,11 @@ func (m *MemoryStore) DeleteGame(_ context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	delete(m.games, id)
+	for k := range m.personal {
+		if k[1] == id {
+			delete(m.personal, k)
+		}
+	}
 	for key := range m.artwork {
 		if key.game == id {
 			delete(m.artwork, key)

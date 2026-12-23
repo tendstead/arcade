@@ -14,11 +14,13 @@
 
   let {
     syncer,
+    onWebChange,
     account,
     onNameChange,
     onThemeChange
   }: {
     syncer: Syncer;
+    onWebChange: (enabled: boolean) => void;
     account: Account;
     onNameChange: (name: string) => void;
     onThemeChange?: (theme: ThemePref) => void;
@@ -76,7 +78,10 @@
           display_name: settings.display_name
         };
     syncer.schedule('settings', payload, (p) =>
-      api.updateSettings(p as Settings)
+      api.updateSettings(p as Settings).then((next) => {
+        if (isAdmin) onWebChange(!!next.web_games_enabled);
+        return next;
+      })
     );
   }
   function toggle(p: string, on: boolean) {
@@ -289,10 +294,42 @@
         }}
       /> Enable Web Games (operator opt-in, off by default)
     </label>
-    <p class="muted">
-      Show web links and configured builds in Files. Turning this off keeps
-      existing entries and blocks the hosted builds.
+    <p>
+      Give family and friends a separate shelf for games that open in a browser.
+      Turning this off keeps the entries and blocks hosted files.
     </p>
+    <div class="stats">
+      <article class="stat">
+        <h4>Host a standalone game</h4>
+        <p>
+          Put the static export with its index.html in a dedicated read-only
+          folder. Configure a separate game hostname and register the folder in
+          ARCADE_WEB_BUILDS.
+        </p>
+        <p>
+          Choose Add standalone game, select the build and preview it. Check
+          controls, offline play and whether progress survives a reload.
+        </p>
+      </article>
+      <article class="stat">
+        <h4>Link to another site</h4>
+        <p>
+          Choose Add external website. Enter its HTTPS address, title and any
+          notes about controls or saves.
+        </p>
+        <p>
+          The website opens directly in a new tab. It controls access and saves,
+          and may need internet access.
+        </p>
+      </article>
+    </div>
+    <p>
+      Choose the collections that may play, review the draft, then publish. With
+      no collections, only administrators have access.
+    </p>
+    {#if settings.web_games_enabled}<a class="btn" href="#/web-games">
+        Open Web Games
+      </a>{/if}
   </section>
 {:else if isAdmin && section === 'Access'}
   <section class="panel" aria-labelledby="access-h">

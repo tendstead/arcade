@@ -3,6 +3,8 @@ package httpapi
 
 import (
 	"arcade/internal/access"
+	"arcade/internal/downloads"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,6 +21,8 @@ import (
 )
 
 type Server struct {
+	play              playSessions
+	Transfers         *downloads.Manager
 	reviews           map[string]*scanSession
 	Access            *access.Directory
 	writes, loginMu   sync.Mutex
@@ -31,12 +35,23 @@ type Server struct {
 	WebBuilds         *webbuilds.Config // nil = no local web builds
 }
 
-func New(s store.Store) *Server { return &Server{Store: s, Access: access.New()} }
+func New(s store.Store) *Server {
+	var db *sql.DB
+	if pg, ok := s.(*store.PostgresStore); ok {
+		db = pg.DownloadDB()
+	}
+	return &Server{Store: s, Access: access.New(), Transfers: downloads.New(db)}
+}
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
 func (s *Server) catalog() *http.ServeMux {
 	mux := http.NewServeMux()
+	s.registerWebGames(mux)
+	s.route(mux, "GET /api/statistics", s.statistics)
+	s.route(mux, "PUT /api/games/{id}/personal", s.personal)
+	s.route(mux, "GET /api/downloads", s.history)
+	s.route(mux, "PUT /api/downloads/limits", s.configureDownloads)
 
 	s.route(mux, "GET /api/games", s.listGames)
 	s.route(mux, "POST /api/games", s.createGame)
@@ -105,6 +120,10 @@ func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
 			visible = append(visible, g)
 		}
 	}
+	if err := s.decoratePersonal(r, visible); err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, visible)
 }
 
@@ -134,6 +153,12 @@ func (s *Server) getGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Game.Artwork = art[d.Game.ID]
+	games := []domain.Game{d.Game}
+	if err := s.decoratePersonal(r, games); err != nil {
+		writeErr(w, err)
+		return
+	}
+	d.Game = games[0]
 	progress, err := s.Store.GameProgress(r.Context(), user(r).ID, d.Game.ID)
 	if err != nil {
 		writeErr(w, err)

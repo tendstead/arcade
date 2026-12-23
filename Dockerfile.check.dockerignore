@@ -20,3 +20,4 @@
 !web/public/
 **/.env*
 **/.git
+!scripts/engine-fixtures.mjs

@@ -1,9 +1,6 @@
 package sources
 
 import (
-	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"io"
 	"net"
@@ -11,67 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pkg/sftp"
+	"arcade/internal/sftptest"
 	"golang.org/x/crypto/ssh"
 )
 
-func testKey(t *testing.T) ssh.Signer {
-	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signer
-}
-
-// Serve just one SFTP session with a disposable host identity.
-func serveOnce(t *testing.T, l net.Listener, host ssh.Signer, allowed string) {
-	t.Helper()
-	cfg := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-		if meta.User() != "reader" || !bytes.Equal(bytes.TrimSpace(ssh.MarshalAuthorizedKey(key)), []byte(allowed)) {
-			return nil, os.ErrPermission
-		}
-		return nil, nil
-	}}
-	cfg.AddHostKey(host)
-	go func() {
-		c, err := l.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		conn, chans, requests, err := ssh.NewServerConn(c, cfg)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		go ssh.DiscardRequests(requests)
-		ch, ok := <-chans
-		if !ok || ch.ChannelType() != "session" {
-			return
-		}
-		stream, reqs, err := ch.Accept()
-		if err != nil {
-			return
-		}
-		defer stream.Close()
-		req, ok := <-reqs
-		if !ok || req.Type != "subsystem" {
-			return
-		}
-		server, err := sftp.NewServer(stream, sftp.ReadOnly())
-		if err != nil {
-			return
-		}
-		defer server.Close()
-		req.Reply(true, nil)
-		_ = server.Serve()
-	}()
-}
 func TestManagedSFTP(t *testing.T) {
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
@@ -94,7 +34,7 @@ func TestManagedSFTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	host := testKey(t)
+	host := sftptest.Host(t)
 	initial, err := v.Create(Profile{Name: "Archive", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, User: "reader", BasePath: root, Fingerprint: ssh.FingerprintSHA256(host.PublicKey())})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +47,7 @@ func TestManagedSFTP(t *testing.T) {
 	if !ok || p.PublicKey != initial.PublicKey {
 		t.Fatal("lost public identity")
 	}
-	serveOnce(t, l, host, p.PublicKey)
+	sftptest.ServeOnce(t, l, host, p.PublicKey)
 	fs, err := ConnectSFTP(ctx, p)
 	if err != nil {
 		t.Fatal(err)
@@ -135,8 +75,8 @@ func TestManagedSFTP(t *testing.T) {
 	if err != nil || string(data) != "fixture" {
 		t.Fatal("read")
 	}
-	changed := testKey(t)
-	serveOnce(t, l, changed, p.PublicKey)
+	changed := sftptest.Host(t)
+	sftptest.ServeOnce(t, l, changed, p.PublicKey)
 	if _, err = ConnectSFTP(ctx, p); !errors.Is(err, ErrHostKey) {
 		t.Fatalf("changed key: %v", err)
 	}
@@ -144,11 +84,11 @@ func TestManagedSFTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serveOnce(t, l, changed, "denied")
+	sftptest.ServeOnce(t, l, changed, "denied")
 	if _, err = ConnectSFTP(ctx, p); err == nil || errors.Is(err, ErrHostKey) {
 		t.Fatal("account rejection expected")
 	}
-	serveOnce(t, l, changed, p.PublicKey)
+	sftptest.ServeOnce(t, l, changed, p.PublicKey)
 	again, err := ConnectSFTP(ctx, p)
 	if err != nil {
 		t.Fatal(err)

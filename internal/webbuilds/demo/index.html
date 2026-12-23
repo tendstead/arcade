@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Signal Catch</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none;
+      }
+      body {
+        background: #12102a;
+        color: #fff;
+        font: 1rem system-ui;
+        display: grid;
+        place-items: center;
+        min-height: 95vh;
+        text-align: center;
+      }
+      main {
+        width: min(94vw, 560px);
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        margin: 1rem auto;
+        border-radius: 20px;
+        background: #231d47;
+        touch-action: manipulation;
+      }
+      button,
+      .file {
+        display: inline-block;
+        font: inherit;
+        background: #a5f3d9;
+        border: 0;
+        border-radius: 2rem;
+        padding: 0.7rem 1.1rem;
+        color: #171137;
+        margin: 0.3rem;
+        cursor: pointer;
+      }
+      .secondary,
+      .file {
+        color: white;
+        background: #41386a;
+      }
+      .file {
+        position: relative;
+        overflow: hidden;
+        vertical-align: middle;
+      }
+      .file input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .file:focus-within {
+        outline: 2px solid #fff;
+      }
+      dialog {
+        background: #231d47;
+        color: white;
+        border: 1px solid #675b96;
+        border-radius: 1rem;
+        padding: 1.4rem;
+        width: min(92vw, 450px);
+      }
+      dialog::backdrop {
+        background: #070520d9;
+      }
+      small {
+        color: #c9c4e6;
+      }
+      #notice {
+        color: #ffcf73;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Signal Catch</h1>
+      <p>Catch the pulse inside the green band.</p>
+      <canvas width="560" height="300" aria-label="Moving pulse"></canvas>
+      <p role="status"></p>
+      <button id="catch">Catch pulse</button>
+      <button id="manage" class="secondary">Manage saves</button>
+      <p><small>Tap the board or press Space</small></p>
+      <p id="storage" role="alert"></p>
+    </main>
+    <dialog aria-labelledby="heading">
+      <h2 id="heading">Manage saves</h2>
+      <p id="summary"></p>
+      <p>
+        <small
+          >Saved in this browser on this device. Clearing site data removes
+          local progress. Keep a copy of the exported file.</small
+        >
+      </p>
+      <p id="size"></p>
+      <p id="last"></p>
+      <button id="export">Export save</button>
+      <label class="file"
+        >Import save<input
+          id="import"
+          type="file"
+          accept=".json,application/json"
+      /></label>
+      <p id="notice" role="alert"></p>
+      <button id="undo" class="secondary" hidden>Restore previous save</button>
+      <div><button id="back" class="secondary">Back to game</button></div>
+    </dialog>
+    <script src="signal.js"></script>
+  </body>
+</html>

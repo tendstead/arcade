@@ -65,6 +65,7 @@ func (t task) request(provider, op, value string) ([]Candidate, error) {
 	}
 	now := time.Now()
 	if e, ok := q.cache[key]; ok && now.Before(e.Until) {
+		q.hits.Add(1)
 		return e.Results, nil
 	}
 	gateKeyName := "gate:" + provider
@@ -90,6 +91,7 @@ func (t task) request(provider, op, value string) ([]Candidate, error) {
 		if err := q.remember(t.ctx, gateKeyName, cacheEntry{Until: time.Now().Add(q.spacing)}); err != nil {
 			return err
 		}
+		q.calls.Add(1)
 		q.cache[gateKeyName] = cacheEntry{Until: time.Now().Add(q.spacing)}
 		return nil
 	}

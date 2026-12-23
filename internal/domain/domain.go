@@ -57,7 +57,14 @@ var (
 	ErrInvalid  = errors.New("invalid input")
 )
 
+type Personal struct {
+	Favourite bool   `json:"favourite"`
+	Rating    int    `json:"rating"`
+	Acquired  string `json:"acquired"`
+}
 type Game struct {
+	Personal        *Personal         `json:"personal,omitempty"`
+	Completed       int               `json:"completed,omitempty"`
 	Artwork         map[string]string `json:"artwork,omitempty"`
 	MetadataCleared int               `json:"-"`
 	// Compatibility summarizes recorded results across copies for list cards only.
@@ -265,6 +272,8 @@ func validResult(r string) bool {
 }
 
 func ValidateGame(g *Game) error {
+	g.Personal = nil
+	g.Completed = 0
 	g.Compatibility = ""
 	g.Artwork = nil
 	g.Title = CleanTitle(g.Title)

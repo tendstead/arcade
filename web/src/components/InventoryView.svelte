@@ -33,6 +33,7 @@
   let games = $state<Game[]>([]);
   let inboxSourceId = $state('');
   let scanRequest = $state(0);
+  let scanTopLevel = $state(false);
   let inboxError = $state('');
   let metadataJobs = $state<MetadataJob[]>([]);
   let metadataError = $state('');
@@ -58,9 +59,10 @@
       inboxError = e instanceof Error ? e.message : 'Failed to load sources';
     }
   }
-  function startScan() {
+  function startScan(topLevel = false) {
     if (!inboxSourceId) return;
     inboxError = '';
+    scanTopLevel = topLevel;
     scanRequest++;
   }
   async function load() {
@@ -209,7 +211,10 @@
           Source
           <select
             bind:value={inboxSourceId}
-            onchange={() => (scanRequest = 0)}
+            onchange={() => {
+              scanRequest = 0;
+              scanTopLevel = false;
+            }}
             aria-label="Source to scan"
           >
             {#each sources as s (s.id)}<option
@@ -223,11 +228,19 @@
         <button
           type="button"
           class="primary"
-          onclick={startScan}
+          onclick={() => startScan()}
           disabled={!inboxSourceId ||
             !sources.find((s) => s.id === inboxSourceId)?.enabled}
         >
           Scan for games
+        </button>
+        <button
+          type="button"
+          onclick={() => startScan(true)}
+          disabled={!inboxSourceId ||
+            !sources.find((s) => s.id === inboxSourceId)?.enabled}
+        >
+          Top level only
         </button>
       </div>
       {#if scanRequest > 0 && inboxSourceId}{#key scanRequest}<ScanReview
@@ -235,6 +248,7 @@
             sourceName={sources.find((s) => s.id === inboxSourceId)?.name}
             {games}
             requestId={scanRequest}
+            topLevel={scanTopLevel}
             onImported={() => void loadInbox()}
             onRefresh={() => void load()}
           />{/key}{/if}

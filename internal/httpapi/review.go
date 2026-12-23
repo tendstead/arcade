@@ -16,6 +16,7 @@ import (
 // POST requests hold Server.writes. At most one active walk per source.
 type scanSession struct {
 	walk         *sources.Walk
+	topLevel     bool
 	token, owner string
 	expires      time.Time
 	pending      map[string]time.Time
@@ -92,7 +93,8 @@ func (s *Server) reconcile(ctx context.Context, loc *sources.Location, d domain.
 }
 func (s *Server) reviewSource(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Cursor string `json:"cursor"`
+		Cursor   string `json:"cursor"`
+		TopLevel bool   `json:"top_level"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -109,14 +111,14 @@ func (s *Server) reviewSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	session := s.reviews[id]
-	if req.Cursor != "" && (session == nil || session.token != req.Cursor || session.owner != user(r).ID) {
+	if req.Cursor != "" && (session == nil || session.token != req.Cursor || session.owner != user(r).ID || session.topLevel != req.TopLevel) {
 		problem(w, 409, "Scan expired. Start a new scan.")
 		return
 	}
 	delete(s.reviews, id)
 	src, loc, ok := s.location(w, r.WithContext(ctx))
 	if !ok {
-		if src.ID != "" {
+		if !req.TopLevel && src.ID != "" {
 			_ = s.unavailable(r.Context(), id)
 		}
 		return
@@ -128,16 +130,24 @@ func (s *Server) reviewSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Cursor == "" {
-		session = &scanSession{owner: user(r).ID, walk: sources.NewWalk(""), pending: map[string]time.Time{}}
-		for _, row := range rows {
-			if row.SourceID == id {
-				session.pending[row.ID] = row.UpdatedAt
+		session = &scanSession{owner: user(r).ID, topLevel: req.TopLevel}
+		if req.TopLevel {
+			session.walk = sources.NewTopLevelWalk()
+		} else {
+			session.walk = sources.NewWalk("")
+			session.pending = map[string]time.Time{}
+			for _, row := range rows {
+				if row.SourceID == id {
+					session.pending[row.ID] = row.UpdatedAt
+				}
 			}
 		}
 	}
 	items, done, err := session.walk.Page(loc, 200)
 	if err != nil {
-		_ = s.unavailable(r.Context(), id)
+		if !req.TopLevel {
+			_ = s.unavailable(r.Context(), id)
+		}
 		problem(w, 502, storageMessage(err))
 		return
 	}
@@ -151,6 +161,9 @@ func (s *Server) reviewSource(w http.ResponseWriter, r *http.Request) {
 		for _, d := range paths[c.RelPath] {
 			delete(session.pending, d.ID)
 			items[i].AlreadyAssociated = true
+			if req.TopLevel {
+				continue
+			}
 			if err = s.reconcile(ctx, loc, d, c); err != nil {
 				if errors.Is(err, os.ErrNotExist) || errors.Is(err, sources.ErrChanged) {
 					problem(w, 409, "Source changed during scan. Scan again.")
@@ -170,7 +183,7 @@ func (s *Server) reviewSource(w http.ResponseWriter, r *http.Request) {
 		session.expires = time.Now().Add(15 * time.Minute)
 		s.reviews[id] = session
 		result.Cursor = session.token
-	} else {
+	} else if !req.TopLevel {
 		// Confirm absence directly. A skipped subtree or interrupted scan cannot
 		// turn an unavailable source into a list of missing games.
 		for _, row := range rows {

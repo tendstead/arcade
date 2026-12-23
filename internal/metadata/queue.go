@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"arcade/internal/domain"
@@ -47,14 +48,15 @@ type cacheEntry struct {
 	Permanent bool
 }
 type Queue struct {
-	mu        sync.Mutex
-	catalog   Catalog
-	db        *sql.DB
-	providers map[string]Provider
-	jobs      map[string]record
-	cache     map[string]cacheEntry
-	wake      chan struct{}
-	spacing   time.Duration
+	calls, hits atomic.Int64
+	mu          sync.Mutex
+	catalog     Catalog
+	db          *sql.DB
+	providers   map[string]Provider
+	jobs        map[string]record
+	cache       map[string]cacheEntry
+	wake        chan struct{}
+	spacing     time.Duration
 }
 
 var ErrConflict = errors.New("metadata job changed")
@@ -332,3 +334,6 @@ func retryDelay(attempt int) time.Duration {
 	base := []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
 	return base[min(attempt, 3)] + randv2.N(base[min(attempt, 3)]/10)
 }
+
+// Usage is deliberately process-local and never triggers a provider request.
+func (q *Queue) Usage() (int64, int64) { return q.calls.Load(), q.hits.Load() }

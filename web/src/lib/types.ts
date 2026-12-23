@@ -1,4 +1,11 @@
+export interface Personal {
+  favourite: boolean;
+  rating: number;
+  acquired: string;
+}
 export interface Game {
+  personal?: Personal;
+  completed?: number;
   artwork?: Record<string, string>;
   compatibility?: string;
   id: string;
@@ -183,6 +190,8 @@ export interface Settings {
   metadata_provider?: string;
   metadata_auto?: boolean;
   web_games_enabled?: boolean;
+  /** Server-computed, read-only: a non-admin has at least one granted published entry. */
+  web_games_available?: boolean;
   theme?: ThemePref;
   language?: LanguagePref;
   display_name?: string;
@@ -233,9 +242,74 @@ export interface MetadataCandidate {
   vote_count?: number;
 }
 
+export type WebBuildRuntime = 'html' | 'webgl' | 'wasm' | 'unity' | 'godot';
+
+export type WebBuildCompression = 'gzip' | 'br';
+
+/**
+ * A configured hosted build. The optional fields are server-reported
+ * declarations/detections for the packaging; their absence means the
+ * server did not report them, not that the build lacks the feature.
+ */
 export interface WebBuild {
   id: string;
   name: string;
+  runtime?: WebBuildRuntime;
+  /** Whether the build declares worker threads (needs cross-origin isolation). */
+  threads?: boolean;
+  compression?: WebBuildCompression[];
+  has_wasm?: boolean;
+  /** Server-reported packaging warnings; not a compatibility verdict. */
+  warnings?: string[];
+  /** Server-computed only, never user-defined: build supports manual save export/import. */
+  manual_saves?: boolean;
+  /** Server-computed only, never user-defined: a separate hostname per account. */
+  account_origins?: boolean;
+}
+
+/** Legacy runtime declared for a hosted build only; '' means none. */
+export type LegacyRuntime = '' | 'ruffle' | 'dosbox';
+
+export interface WebGame {
+  id: string;
+  title: string;
+  description: string;
+  controls: string;
+  /** Empty string means save behaviour is unknown. */
+  saves: string;
+  checks: Record<string, boolean>;
+  /** Exactly one of build_id and url is populated. */
+  build_id: string;
+  url: string;
+  /** Empty means private (no collections). */
+  collections: string[];
+  /** Server-computed only, never user-defined: hosted build supports manual save export/import. */
+  manual_saves?: boolean;
+  /** Server-computed only, never user-defined: a separate hostname per account. */
+  account_origins?: boolean;
+  /** Server-computed only, never user-defined: supported builds only. */
+  server_backups?: boolean;
+  /** Hosted builds only; '' or absent means no legacy runtime declared. */
+  legacy_runtime?: LegacyRuntime;
+  /** Hosted legacy builds only; max 500 characters. */
+  compatibility_notes?: string;
+  /** Hosted legacy builds only; max 500 characters. */
+  save_limitations?: string;
+  published: boolean;
+  updated_at: string;
+}
+
+export interface ServerBackupItem {
+  id: string;
+  device: string;
+  created_at: string;
+  size: number;
+}
+
+export interface ServerBackups {
+  revision: string;
+  /** Latest first. */
+  items: ServerBackupItem[];
 }
 
 export interface InventoryRow extends Distribution {
@@ -265,6 +339,91 @@ export interface GameDetail {
   game: Game;
   distributions: Distribution[];
   reports: Report[];
+}
+
+export type TransferState = 'active' | 'interrupted' | 'completed';
+
+export interface Transfer {
+  id: string;
+  distribution_id: string;
+  game_id: string;
+  title: string;
+  filename: string;
+  size: number;
+  /** Actual bytes served by the server, including bytes re-sent on resume. */
+  served: number;
+  /** Bytes confirmed stored on the client; drives the progress percent. */
+  covered: number;
+  state: TransferState;
+  updated_at: string;
+}
+
+export interface DownloadsData {
+  items: Transfer[];
+  limit_mib: number;
+  global_mib: number;
+  slots: number;
+  /** Admin only, keyed by account id. Omitted accounts inherit the aggregate. */
+  limits?: Record<string, number>;
+}
+
+export interface DownloadLimits {
+  global_mib: number;
+  slots: number;
+  limits: Record<string, number>;
+}
+
+export type StatisticsScope = 'personal' | 'global';
+
+export interface PlatformStatistics {
+  tested: number;
+  playable: number;
+}
+
+/**
+ * GET /api/statistics?scope=personal|global. Counts are scoped server-side:
+ * personal covers accessible games plus the caller's own activity; global
+ * (admin only) covers all games and all users' activity. Provider counters
+ * are present only for admin global views, since service start.
+ */
+export interface Statistics {
+  scope: StatisticsScope;
+  games: number;
+  editions: number;
+  resources: number;
+  /** Sum of all known linked edition sizes (associations counted repeatedly). */
+  logical_bytes: number;
+  /** Each linked source/path counted once; not disk usage. */
+  unique_bytes: number;
+  /** Unique paths with unknown size. */
+  unknown_sizes: number;
+  unlinked: number;
+  /** Extra paths matching a sample and size; not guaranteed duplicates. */
+  possible_duplicates: number;
+  descriptions: number;
+  covers: number;
+  favourites: number;
+  ratings: number;
+  /** Out of 10; 0 when there are no ratings. */
+  average_rating: number;
+  acquired: number;
+  completed: number;
+  served: number;
+  covered: number;
+  active: number;
+  interrupted: number;
+  provider_calls?: number;
+  cache_hits?: number;
+  years: Record<string, number>;
+  genres: Record<string, number>;
+  publishers: Record<string, number>;
+  availability: Record<string, number>;
+  kinds: Record<string, number>;
+  platforms: Record<string, PlatformStatistics>;
+  /** YYYY-MM (UTC) catalog additions. */
+  catalog_months: Record<string, number>;
+  /** YYYY-MM (UTC) completed transfers. */
+  download_months: Record<string, number>;
 }
 
 export interface Summary {
@@ -392,6 +551,8 @@ export function availabilityLabel(a?: Availability | string): string {
     (
       {
         available: 'Available',
+        offline: 'Offline',
+        unlinked: 'Unlinked',
         missing: 'Missing',
         unavailable: 'Unavailable',
         changed: 'Changed',

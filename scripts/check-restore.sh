@@ -23,6 +23,10 @@ for db in legacy_catalog restored_catalog; do
 \i 007_inventory.sql
 \i 008_metadata.sql
 \i 009_guides.sql
+\i 010_downloads.sql
+\i 011_statistics.sql
+\i 012_web_games.sql
+\i 013_save_backups.sql
 DO $$
 BEGIN
  IF NOT EXISTS (SELECT FROM reports WHERE id='test' AND runner='proton' AND platform='unknown' AND result='playable')

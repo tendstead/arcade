@@ -172,9 +172,18 @@ type folder struct {
 	mtime   int64
 }
 
+// Paged scans retain a bounded stack while accommodating nested installed assets.
+const maxReviewDepth = 12
+
 // Walk emits a directory only after its descendants. The stack accumulates
 // sizes across pages without rereading already enumerated directories.
-type Walk struct{ stack []folder }
+type Walk struct {
+	stack   []folder
+	shallow bool
+}
+
+// NewTopLevelWalk lists immediate children without opening directories or estimating their size.
+func NewTopLevelWalk() *Walk { w := NewWalk(""); w.shallow = true; return w }
 
 func NewWalk(rel string) *Walk { return &Walk{stack: []folder{{rel: rel}}} }
 func (w *Walk) size() (*int64, *int64) {
@@ -233,7 +242,11 @@ func (w *Walk) Page(l *Location, limit int) ([]Candidate, bool, error) {
 		}
 		rel := path.Join(f.rel, e.Name)
 		if e.IsDir {
-			depthLimit := top+1 >= MaxScanDepth
+			if w.shallow {
+				out = append(out, Candidate{Name: e.Name, RelPath: rel, Kind: domain.KindDirectory, IsDir: true, Mtime: e.Mtime})
+				continue
+			}
+			depthLimit := top+1 >= maxReviewDepth
 			w.stack = append(w.stack, folder{rel: rel, mtime: e.Mtime, loaded: depthLimit, partial: depthLimit})
 			continue
 		}
@@ -257,4 +270,36 @@ func (l *Location) Absence(rel string) (string, error) {
 		return "", err
 	}
 	return "unknown", nil
+}
+
+// Download opens a seekable read-only handle and samples that same handle.
+// Reject personal save directories even for a hand-crafted member URL.
+func (l *Location) Download(rel string) (sampleFile, os.FileInfo, string, error) {
+	if domain.ValidateRelPath(rel) != nil {
+		return nil, nil, "", domain.ErrInvalid
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if isSaveDir(part) {
+			return nil, nil, "", domain.ErrInvalid
+		}
+	}
+	e, err := l.stat(rel)
+	if err != nil || !e.Mode.IsRegular() {
+		return nil, nil, "", domain.ErrNotFound
+	}
+	f, err := l.open(rel)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != e.Size || info.ModTime().UnixNano() != e.Mtime {
+		f.Close()
+		return nil, nil, "", ErrChanged
+	}
+	sig, err := sample(f, info.Size())
+	if err != nil {
+		f.Close()
+		return nil, nil, "", err
+	}
+	return f, info, sig, nil
 }

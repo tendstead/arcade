@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"io"
-	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -318,47 +316,7 @@ func (s *Server) downloadDistribution(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "directory distribution: browse it and download individual files"})
 		return
 	}
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
-			return
-		}
-		serveLocal(w, r, root.Path, src.Subpath, d.RelPath)
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "SSH profile no longer configured"})
-			return
-		}
-		fs, err := sources.ConnectSFTP(r.Context(), prof)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err)})
-			return
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, d.RelPath)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		st, err := fs.Stat(r.Context(), target)
-		if err != nil || st.IsDir || st.Mode&0o170000 == 0o120000 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		rc, err := fs.Open(r.Context(), target)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + storageMessage(err)})
-			return
-		}
-		defer rc.Close()
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(target)}))
-		w.Header().Set("Content-Length", itoa(st.Size))
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
-	}
+	s.streamFile(w, r, src, d, "")
 }
 
 func (s *Server) browseDistribution(w http.ResponseWriter, r *http.Request) {
@@ -417,48 +375,11 @@ func (s *Server) browseDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	full := joinRel(d.RelPath, rel)
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
-			return
-		}
-		serveLocal(w, r, root.Path, src.Subpath, full)
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "SSH profile no longer configured"})
-			return
-		}
-		fs, err := sources.ConnectSFTP(r.Context(), prof)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err)})
-			return
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, full)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		st, err := fs.Stat(r.Context(), target)
-		if err != nil || st.IsDir {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		rc, err := fs.Open(r.Context(), target)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + storageMessage(err)})
-			return
-		}
-		defer rc.Close()
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(target)}))
-		w.Header().Set("Content-Length", itoa(st.Size))
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
+	if d.Kind != domain.KindDirectory {
+		problem(w, 409, "Expected a directory")
+		return
 	}
+	s.streamFile(w, r, src, d, rel)
 }
 
 func joinRel(base, rel string) string {
@@ -466,20 +387,4 @@ func joinRel(base, rel string) string {
 		return base
 	}
 	return base + "/" + rel
-}
-
-func serveLocal(w http.ResponseWriter, r *http.Request, root, sub, rel string) {
-	f, err := sources.OpenLocal(root, sub, rel)
-	if err != nil {
-		problem(w, 404, "File unavailable")
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		problem(w, 409, "Expected a file")
-		return
-	}
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(rel)}))
-	http.ServeContent(w, r, path.Base(rel), info.ModTime(), f)
 }

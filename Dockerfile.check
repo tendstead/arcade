@@ -26,7 +26,13 @@ COPY --chmod=755 scripts/check-restore.sh /docker-entrypoint-initdb.d/zz_restore
 FROM chromium AS browser
 COPY --from=tools /tmp/metadata.test /tmp/metadata.test
 RUN mkdir -m 0700 /tmp/fixture-keys /tmp/fixture-games && mkdir /tmp/fixture-games/Library
-RUN cd /tmp/fixture-games/Library && printf 'fixture' > original.txt && cp original.txt copy.txt
+RUN mkdir /tmp/fixture-games/Metrics && printf "1234567890" > /tmp/fixture-games/Metrics/test.bin
+RUN cd /tmp/fixture-games/Library && printf 'fixture' > original.txt && cp original.txt copy.txt && mkdir Installed && printf fixture > Installed/content.dat && mkdir ../Transfers && printf "1234567890" > ../Transfers/test.bin
+COPY internal/webbuilds/demo /tmp/signal-demo
+RUN mkdir /tmp/fixture-build && printf '<!doctype html><title>Standalone fixture</title><canvas></canvas><script src="/play.js"></script>' > /tmp/fixture-build/index.html && printf 'document.title="Canvas ready"' > /tmp/fixture-build/play.js && printf '[{"id":"canvas","name":"Canvas","runtime":"wasm","threads":true,"dir":"/tmp/fixture-build","origin":"http://arcade-test.localhost:8081"},{"id":"signal","name":"Signal Catch","origin":"http://signal.localhost:8081","dir":"/tmp/signal-demo","save_adapter":"signal-v1","manual_saves":true,"account_origins":true}]' > /tmp/web-builds.json
+COPY scripts/engine-fixtures.mjs /tmp/engine-fixtures.mjs
+RUN node /tmp/engine-fixtures.mjs
+ENV ARCADE_WEB_BUILDS=/tmp/web-builds.json
 ENV ARCADE_SSH_DIR=/tmp/fixture-keys ARCADE_ALLOWED_ROOTS=/tmp/fixture-games
 WORKDIR /app
 COPY --from=tools /app/arcade ./

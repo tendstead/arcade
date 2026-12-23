@@ -4,6 +4,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"flag"
 	"log"
@@ -81,6 +83,7 @@ func main() {
 
 	// Pass 3: operator-configured local web builds on a separate origin.
 	var builds *webbuilds.Config
+	webAddr := envOr("ARCADE_WEB_ADDR", "127.0.0.1:8081")
 	if p := os.Getenv("ARCADE_WEB_BUILDS"); !*demo && p != "" {
 		b, err := webbuilds.Load(p)
 		if err != nil {
@@ -94,6 +97,9 @@ func main() {
 		exposed := []string{"web/dist"}
 		for _, root := range cfg.Roots {
 			exposed = append(exposed, root.Path)
+		}
+		if err := builds.SeparateRoots(exposed); err != nil {
+			log.Fatal(err)
 		}
 		if builds != nil {
 			for _, build := range builds.Builds {
@@ -125,13 +131,52 @@ func main() {
 		if err = os.WriteFile(filepath.Join(dir, "Library", "Example.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
 			log.Fatal(err)
 		}
+		if err = demoCopies(filepath.Join(dir, "Library")); err != nil {
+			log.Fatal(err)
+		}
 		cfg.Roots = []sources.Root{{ID: "demo", Path: dir}}
+		webDir, err := os.MkdirTemp("", "arcade-build-*")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(webDir)
+		host, port, err := net.SplitHostPort(webAddr)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("Demo games require loopback")
+		}
+		builds, err = webbuilds.Demo(webDir, port)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = st.PutWebGame(ctx, domain.WebGame{ID: "signal", Title: "Signal Catch", BuildID: "signal", Description: "Catch the pulse and build a streak in this offline timing game.", Controls: "Tap or press Space", Saves: "localStorage", Checks: map[string]bool{}, Collections: []string{"Family"}, Updated: time.Now().UTC()}, false); err != nil {
+			log.Fatal(err)
+		}
 		if err = os.WriteFile(filepath.Join(dir, "Library", "Second copy.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
 			log.Fatal(err)
 		}
-		if _, err = st.CreateSource(ctx, domain.Source{Name: "Example library", Kind: domain.SourceLocal, RootID: "demo", Subpath: "Library", Enabled: true}); err != nil {
+		example, err := st.CreateSource(ctx, domain.Source{Name: "Example library", Kind: domain.SourceLocal, RootID: "demo", Subpath: "Library", Enabled: true})
+		if err != nil {
 			log.Fatal(err)
 		}
+		// Sparse synthetic payload for trying native downloads at a visible speed.
+		file, err := os.Create(filepath.Join(dir, "Library", "Signal demo.bin"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = file.Truncate(32 << 20); err != nil {
+			log.Fatal(err)
+		}
+		if err = file.Close(); err != nil {
+			log.Fatal(err)
+		}
+		games, err := st.ListGames(ctx, "Alpine Signal")
+		if err != nil || len(games) != 1 {
+			log.Fatal("Missing synthetic game")
+		}
+		if _, err = st.AddDistribution(ctx, domain.Distribution{GameID: games[0].ID, SourceID: example.ID, Label: "Transfer demo", Kind: domain.KindUnknown, RelPath: "Signal demo.bin", SizeBytes: int64Ptr(32 << 20)}); err != nil {
+			log.Fatal(err)
+		}
+
 	}
 	mux := http.NewServeMux()
 	api := httpapi.New(st)
@@ -145,7 +190,7 @@ func main() {
 	api.WebBuilds = builds
 	mux.Handle("/api/", api.Handler())
 	// Support opening navigation links in a new tab as well as hash navigation.
-	for _, path := range []string{"/inventory", "/settings"} {
+	for _, path := range []string{"/inventory", "/settings", "/downloads", "/statistics", "/web-games"} {
 		mux.Handle("GET "+path, http.RedirectHandler("/#"+path, http.StatusFound))
 	}
 	if dir := filepath.Join("web", "dist"); dirExists(dir) {
@@ -153,10 +198,10 @@ func main() {
 		log.Print("serving web/dist")
 	}
 	if builds != nil {
-		webAddr := envOr("ARCADE_WEB_ADDR", "127.0.0.1:8081")
+
 		go func() {
 			log.Printf("web builds listening on %s (isolated origin, no catalog API)", webAddr)
-			if err := http.ListenAndServe(webAddr, api.WebGamesHandler(builds.Handler())); err != nil {
+			if err := http.ListenAndServe(webAddr, api.PlayHandler()); err != nil {
 				log.Printf("web builds server stopped: %v", err)
 			}
 		}()
@@ -257,3 +302,28 @@ func seed(ctx context.Context, st store.Store) error {
 
 func intPtr(v int) *int       { return &v }
 func int64Ptr(v int64) *int64 { return &v }
+
+// demoCopies shows one installed folder and one independently downloadable archive.
+func demoCopies(root string) error {
+	folder := filepath.Join(root, "Example installation")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		return err
+	}
+	contents := []byte("Synthetic installation fixture")
+	if err := os.WriteFile(filepath.Join(folder, "content.dat"), contents, 0600); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	file, err := writer.Create("content.dat")
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(contents); err != nil {
+		return err
+	}
+	if err = writer.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "Example archive.zip"), buf.Bytes(), 0600)
+}

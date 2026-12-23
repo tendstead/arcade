@@ -480,3 +480,5 @@ func (p *PostgresStore) CoverGames(ctx context.Context, name string) ([]string, 
 }
 
 func (p *PostgresStore) MetadataDB() *sql.DB { return p.db }
+
+func (p *PostgresStore) DownloadDB() *sql.DB { return p.db }

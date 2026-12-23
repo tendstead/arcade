@@ -15,6 +15,7 @@
     sourceName,
     games,
     requestId,
+    topLevel = false,
     onImported,
     onRefresh
   }: {
@@ -23,6 +24,8 @@
     games: Game[];
     /** Increment to start a fresh explicit scan. */
     requestId: number;
+    /** Shallow review: immediate children only, no availability refresh. */
+    topLevel?: boolean;
     onImported?: () => void;
     /** Called after each page and after errors so Inventory can refresh. */
     onRefresh?: () => void;
@@ -61,7 +64,7 @@
     loading = true;
     error = '';
     try {
-      const page = await api.reviewSource(sourceId, nextCursor);
+      const page = await api.reviewSource(sourceId, nextCursor, topLevel);
       start = items.length;
       matches = null;
       selectedId = '';
@@ -195,6 +198,10 @@
     Import to keep another edition. Compare checks small samples for possible
     matches.
   </p>
+  {#if topLevel}<p class="muted">
+      Showing files and folders directly inside this source. Import a folder to
+      estimate its size. Run a full scan to refresh availability.
+    </p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   {#if loading && !started}<p role="status">Scanning…</p>{/if}

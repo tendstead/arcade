@@ -58,7 +58,17 @@ test('Inbox compares a copy and only switches the stored path after confirmation
   ).json();
   await page.goto('/#/inventory');
   await page.getByLabel('Source to scan').selectOption(src.id);
+  await page.getByRole('button', { name: 'Top level only' }).click();
+  await expect(
+    page.getByLabel('New game title for Installed', { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByLabel('New game title for Installed/content.dat')
+  ).toHaveCount(0);
   await page.getByRole('button', { name: 'Scan for games' }).click();
+  await expect(
+    page.getByLabel('New game title for Installed/content.dat')
+  ).toBeVisible();
   await page
     .getByLabel('New game title for original.txt')
     .fill('Review archive');

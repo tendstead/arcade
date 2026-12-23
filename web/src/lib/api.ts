@@ -1,9 +1,12 @@
 import type {
   Account,
+  Personal,
   AccessData,
   BrowseEntry,
   Collection,
   Distribution,
+  DownloadLimits,
+  DownloadsData,
   Game,
   GameDetail,
   InventoryRow,
@@ -15,10 +18,14 @@ import type {
   SourceCapabilities,
   Settings,
   Source,
+  Statistics,
+  StatisticsScope,
   SshProfile,
   ReviewPage,
   Summary,
-  WebBuild
+  ServerBackups,
+  WebBuild,
+  WebGame
 } from './types';
 
 let expectedAccount = '';
@@ -59,6 +66,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  updatePersonal: (id: string, data: Personal) =>
+    req<void>(`/api/games/${id}/personal`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
   setArtwork: (id: string, slot: string, file?: File) =>
     req<void>(
       `/api/games/${id}/artwork/${slot}`,
@@ -135,7 +147,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(r)
     }),
+  getDownloads: () => req<DownloadsData>('/api/downloads'),
+  updateDownloadLimits: (body: DownloadLimits) =>
+    req<void>('/api/downloads/limits', {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
   summary: () => req<Summary>('/api/summary'),
+  getStatistics: (scope: StatisticsScope) =>
+    req<Statistics>(`/api/statistics?scope=${encodeURIComponent(scope)}`),
   inventory: () => req<InventoryRow[]>('/api/inventory'),
   getSettings: () => req<Settings>('/api/settings'),
   updateSettings: (s: Settings) =>
@@ -177,10 +197,13 @@ export const api = {
     }),
   deleteSource: (id: string) =>
     req<void>(`/api/sources/${id}`, { method: 'DELETE' }),
-  reviewSource: (id: string, cursor?: string) =>
+  reviewSource: (id: string, cursor?: string, topLevel = false) =>
     req<ReviewPage>(`/api/sources/${id}/review`, {
       method: 'POST',
-      body: JSON.stringify(cursor ? { cursor } : {})
+      body: JSON.stringify({
+        ...(cursor ? { cursor } : {}),
+        ...(topLevel ? { top_level: true } : {})
+      })
     }),
   compareSource: (id: string, relPath: string) =>
     req<InventoryRow[]>(`/api/sources/${id}/compare`, {
@@ -217,6 +240,49 @@ export const api = {
   browseDownloadUrl: (id: string, path: string) =>
     `/api/distributions/${id}/browse/download?path=${encodeURIComponent(path)}`,
   listWebBuilds: () => req<WebBuild[]>('/api/web-builds'),
+  listWebGames: () => req<WebGame[]>('/api/web-games'),
+  createWebGame: (g: WebGame) =>
+    req<WebGame>('/api/web-games', {
+      method: 'POST',
+      body: JSON.stringify({ ...g, updated_at: undefined })
+    }),
+  updateWebGame: (id: string, g: WebGame) =>
+    req<WebGame>(`/api/web-games/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(g)
+    }),
+  deleteWebGame: (id: string) =>
+    req<void>(`/api/web-games/${id}`, { method: 'DELETE' }),
+  listServerBackups: (id: string) =>
+    req<ServerBackups>(`/api/web-games/${encodeURIComponent(id)}/backups`),
+  uploadServerBackup: (
+    id: string,
+    body: {
+      revision: string;
+      consent: true;
+      device?: string;
+      save: Record<string, unknown>;
+    }
+  ) =>
+    req<ServerBackups>(`/api/web-games/${encodeURIComponent(id)}/backups`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  deleteServerBackup: (id: string, itemId: string, revision: string) =>
+    req<ServerBackups>(
+      `/api/web-games/${encodeURIComponent(id)}/backups/${encodeURIComponent(itemId)}?revision=${encodeURIComponent(revision)}`,
+      { method: 'DELETE' }
+    ),
+  serverBackupDownloadUrl: (id: string, itemId: string) =>
+    `/api/web-games/${encodeURIComponent(id)}/backups/${encodeURIComponent(itemId)}`,
+  playWebGame: (id: string, manage = false) =>
+    req<{ url: string }>(
+      `/api/web-games/${id}/play${manage ? '?manage=1' : ''}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({})
+      }
+    ),
   metadataOverview: () => req<MetadataOverview>('/api/metadata'),
   metadataJob: (gameId: string) =>
     req<MetadataJob>(`/api/games/${gameId}/metadata`),

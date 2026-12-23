@@ -205,13 +205,14 @@ func (s *Server) route(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 			return
 		}
 		switch pattern {
-		case "GET /api/games", "GET /api/inventory", "GET /api/summary", "GET /api/settings", "PUT /api/settings":
-		case "GET /api/games/{id}/artwork/{slot}", "GET /api/games/{id}", "PUT /api/games/{id}":
+		case "GET /api/web-games/{id}/backups", "POST /api/web-games/{id}/backups", "GET /api/web-games/{id}/backups/{item}", "DELETE /api/web-games/{id}/backups/{item}":
+		case "GET /api/web-games", "POST /api/web-games/{id}/play", "GET /api/statistics", "GET /api/downloads", "GET /api/games", "GET /api/inventory", "GET /api/summary", "GET /api/settings", "PUT /api/settings":
+		case "PUT /api/games/{id}/personal", "GET /api/games/{id}/artwork/{slot}", "GET /api/games/{id}", "PUT /api/games/{id}":
 			if !p.CanSee(r.PathValue("id")) {
 				writeErr(w, domain.ErrNotFound)
 				return
 			}
-			if r.Method == "PUT" && p.Role != "curator" {
+			if pattern == "PUT /api/games/{id}" && p.Role != "curator" {
 				problem(w, 403, "curator required")
 				return
 			}
@@ -234,7 +235,8 @@ func (s *Server) route(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 }
 
 type personalSettings struct {
-	Revision string `json:"updated_at"`
+	WebAvailable bool   `json:"web_games_available,omitempty"`
+	Revision     string `json:"updated_at"`
 	domain.Settings
 	Theme       string `json:"theme"`
 	Language    string `json:"language"`
@@ -248,13 +250,27 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	available := false
 	if p.Role != "admin" {
+		if st.WebGamesEnabled {
+			entries, err := s.Store.WebGames(r.Context(), "")
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			for _, entry := range entries {
+				if s.canPlay(p, entry) {
+					available = true
+					break
+				}
+			}
+		}
 		st = domain.Settings{}
 	}
 	st.PreferredPlatforms = p.Profile.PreferredPlatforms
 	st.DefaultPlatform = p.Profile.DefaultPlatform
 	st.ShowUntestedFirst = p.Profile.ShowUntestedFirst
-	writeJSON(w, 200, personalSettings{p.Revision, st, p.Profile.Theme, p.Profile.Language, p.Profile.DisplayName})
+	writeJSON(w, 200, personalSettings{available, p.Revision, st, p.Profile.Theme, p.Profile.Language, p.Profile.DisplayName})
 }
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	a := user(r).Account
@@ -291,6 +307,9 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+	}
+	if a.Role == "admin" && !input.WebGamesEnabled {
+		s.play.clear()
 	}
 	a.Profile = profile
 	saved, err := s.Access.PutAccount(r.Context(), a.ID, a, "")

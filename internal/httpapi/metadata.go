@@ -21,8 +21,7 @@ func (s *Server) registerMetadata(mux *http.ServeMux) {
 
 }
 
-// Gate both the catalog and the separate static origin on each request.
-// Keep private builds unavailable to members until per-entry grants exist.
+// Only the administrator build picker uses the catalog session.
 func (s *Server) WebGamesHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
