@@ -14,11 +14,13 @@
 
   let {
     syncer,
+    onWebChange,
     account,
     onNameChange,
     onThemeChange
   }: {
     syncer: Syncer;
+    onWebChange: (enabled: boolean) => void;
     account: Account;
     onNameChange: (name: string) => void;
     onThemeChange?: (theme: ThemePref) => void;
@@ -76,7 +78,10 @@
           display_name: settings.display_name
         };
     syncer.schedule('settings', payload, (p) =>
-      api.updateSettings(p as Settings)
+      api.updateSettings(p as Settings).then((next) => {
+        if (isAdmin) onWebChange(!!next.web_games_enabled);
+        return next;
+      })
     );
   }
   function toggle(p: string, on: boolean) {
@@ -89,6 +94,20 @@
     schedule();
   }
   let section = $state('Profile');
+  let igdbConfigured: boolean | null = $state(null);
+  let metadataDemo = $state(false);
+  $effect(() => {
+    if (!isAdmin) return;
+    api
+      .metadataOverview()
+      .then((o) => {
+        igdbConfigured = o.igdb;
+        metadataDemo = o.demo;
+      })
+      .catch(() => {
+        error = 'Could not check provider configuration.';
+      });
+  });
 </script>
 
 {#if isAdmin}
@@ -189,10 +208,13 @@
   <section class="panel" aria-labelledby="meta-h">
     <h3 id="meta-h">Metadata lookup</h3>
     <p class="muted">
-      Off by default. When enabled, lookups happen only when you explicitly
-      search on a game page. Only the title query is sent — never paths, keys or
-      catalog data. Wikidata is the fixed public endpoint.
+      Search from a game’s overview. Browsing stays offline. Searches send
+      titles, language and provider IDs. File paths and samples stay on your
+      server.
     </p>
+    {#if metadataDemo}<p role="status">
+        Demo · All providers use synthetic data. No external requests.
+      </p>{/if}
     <label>
       Provider
       <select
@@ -202,6 +224,7 @@
           settings = {
             ...settings,
             metadata_enabled: !!provider,
+            metadata_auto: false,
             metadata_provider: provider
           };
           schedule();
@@ -209,9 +232,51 @@
         aria-label="Metadata provider"
       >
         <option value="">Off</option>
+        <option value="igdb" disabled={!igdbConfigured}>
+          IGDB{igdbConfigured === false ? ' (not configured)' : ''}
+        </option>
         <option value="wikidata">Wikidata</option>
+        <option value="combined" disabled={!igdbConfigured}>
+          Combined (IGDB first, Wikidata fallback){igdbConfigured === false
+            ? ' (IGDB not configured)'
+            : ''}
+        </option>
       </select>
     </label>
+    {#if settings.metadata_enabled}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings.metadata_auto ?? false}
+          onchange={(e) => {
+            settings = { ...settings, metadata_auto: e.currentTarget.checked };
+            schedule();
+          }}
+        /> Automatically search for newly added game titles
+      </label>
+      <p class="muted">
+        This sends each new title to the selected provider. You still choose and
+        confirm the match.
+      </p>
+    {/if}
+    <p>
+      Combined starts with IGDB. Arcade uses Wikidata to fill gaps when the
+      title and release year agree.
+    </p>
+    <details>
+      <summary>Provider setup and caching</summary>
+      <p>
+        Wikidata needs no credentials. For IGDB, set <code>
+          ARCADE_IGDB_CLIENT_ID
+        </code>
+        and point <code>ARCADE_IGDB_TOKEN_FILE</code> at a private server file containing
+        your app access token.
+      </p>
+      <p>
+        Arcade caches results for seven days. It only retries temporary
+        failures. Confirmed details stay in the catalog.
+      </p>
+    </details>
   </section>
 {:else if isAdmin && section === 'Web Games'}
   <section class="panel" aria-labelledby="web-h">
@@ -229,10 +294,42 @@
         }}
       /> Enable Web Games (operator opt-in, off by default)
     </label>
-    <p class="muted">
-      Show web links and configured builds in Files. Turning this off keeps
-      existing entries and blocks the hosted builds.
+    <p>
+      Give family and friends a separate shelf for games that open in a browser.
+      Turning this off keeps the entries and blocks hosted files.
     </p>
+    <div class="stats">
+      <article class="stat">
+        <h4>Host a standalone game</h4>
+        <p>
+          Put the static export with its index.html in a dedicated read-only
+          folder. Configure a separate game hostname and register the folder in
+          ARCADE_WEB_BUILDS.
+        </p>
+        <p>
+          Choose Add standalone game, select the build and preview it. Check
+          controls, offline play and whether progress survives a reload.
+        </p>
+      </article>
+      <article class="stat">
+        <h4>Link to another site</h4>
+        <p>
+          Choose Add external website. Enter its HTTPS address, title and any
+          notes about controls or saves.
+        </p>
+        <p>
+          The website opens directly in a new tab. It controls access and saves,
+          and may need internet access.
+        </p>
+      </article>
+    </div>
+    <p>
+      Choose the collections that may play, review the draft, then publish. With
+      no collections, only administrators have access.
+    </p>
+    {#if settings.web_games_enabled}<a class="btn" href="#/web-games">
+        Open Web Games
+      </a>{/if}
   </section>
 {:else if isAdmin && section === 'Access'}
   <section class="panel" aria-labelledby="access-h">

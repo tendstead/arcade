@@ -6,7 +6,7 @@
 
 Batch 0 records the approved direction. The uncommitted prototype contains a synthetic demo, PostgreSQL migrations, basic catalog routes, editable guides, basic sync, local and SFTP adapters, Wikidata and a static web example. Its original [decisions](decisions.md) and [pass notes](review.md) describe past experiments. Do not treat them as release evidence.
 
-Remaining gaps include operator-only SSH profiles, limited scanning, synchronous metadata lookup, missing bandwidth controls and incomplete large-file resume. The prototype is appropriate for isolated synthetic testing only. Do not expose it to family or attach a live archive before the access and storage gates pass.
+Batches 7 through 9 are in local review. Use synthetic data on loopback. Review the access and storage controls before exposing the service to family or attaching a live archive.
 
 ## Delivery loop
 
@@ -36,6 +36,17 @@ Remaining gaps include operator-only SSH profiles, limited scanning, synchronous
 | 9e | Optional legacy preservation | Evaluate Flash via Ruffle and DOS browser emulation separately with authorized examples. Record compatibility and save limitations per title. |
 | 10 | Optional research | Separately approve bounded executable metadata trials and per-title browser or multiplayer feasibility. Report results before proposing production changes. |
 
-Batch 1 is in local review. The current assignment is **Batch 2 only**. Use synthetic accounts, a disposable database and the existing dependency set. Administrators manage accounts, profiles, collections and assignments in Settings. Members see their own permitted catalog. Verify the access and recovery cases above before handoff. Do not connect real storage, publish, or start a later batch.
+## Local review checklist
+
+- **Downloads and statistics** — resume a transfer, check the per-account limit and compare unique coverage with total traffic. Switch accounts to verify restricted titles stay private.
+- **Web Games** — enable the section, then try the separate game origin, preview, publication and removal. WebAssembly, WebGL and worker fixtures cover browser capabilities. Real Unity and Godot exports, a physical phone and offline LAN play still need testing.
+- **Saves** — try Signal Catch on two browser profiles. Compare local progress with an explicitly uploaded version. Verify older versions remain available after a conflict. The demo loses server data on restart.
+- **Legacy** — see the [synthetic test results](../README.md#legacy-compatibility-notes). The Ruffle frame rendered. DOSBox startup failed under the script policy. No real titles have been verified.
+
+Batch 10 requires separate approval.
 
 Multiplayer, dedicated game servers, ZIP uploads and games requiring external backends are outside the initial Web Games scope. Revisit them separately.
+
+### Inventory follow-up
+
+Offer an explicit top-level view for sources that mix archives with installed directories. List immediate children without descending or changing availability. Keep full scans available for reconciliation. Verify paging, save exclusions, folder import and downloads with synthetic fixtures.

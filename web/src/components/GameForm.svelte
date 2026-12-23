@@ -46,7 +46,7 @@
   $effect(() => {
     if (open)
       requestAnimationFrame(() =>
-        document.querySelector<HTMLInputElement>('dialog input')?.focus()
+        document.querySelector<HTMLInputElement>('dialog[open] input')?.focus()
       );
   });
   function payload() {

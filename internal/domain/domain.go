@@ -57,7 +57,16 @@ var (
 	ErrInvalid  = errors.New("invalid input")
 )
 
+type Personal struct {
+	Favourite bool   `json:"favourite"`
+	Rating    int    `json:"rating"`
+	Acquired  string `json:"acquired"`
+}
 type Game struct {
+	Personal        *Personal         `json:"personal,omitempty"`
+	Completed       int               `json:"completed,omitempty"`
+	Artwork         map[string]string `json:"artwork,omitempty"`
+	MetadataCleared int               `json:"-"`
 	// Compatibility summarizes recorded results across copies for list cards only.
 	Compatibility string   `json:"compatibility,omitempty"`
 	ID            string   `json:"id"`
@@ -84,6 +93,14 @@ type GuideLink struct {
 }
 
 type Distribution struct {
+	Guide
+	GuideRevision string            `json:"guide_revision,omitempty"`
+	Progress      map[string][]bool `json:"progress,omitempty"`
+	Availability  string            `json:"availability,omitempty"`
+	PartialBytes  *int64            `json:"partial_bytes,omitempty"`
+	Sample        string            `json:"-"`
+	ObservedMtime int64             `json:"-"`
+
 	ID                 string      `json:"id"`
 	GameID             string      `json:"game_id"`
 	Label              string      `json:"label"`
@@ -156,8 +173,9 @@ type Settings struct {
 	DefaultPlatform    string   `json:"default_platform,omitempty"`
 	ShowUntestedFirst  bool     `json:"show_untested_first"`
 	// Pass 3: metadata lookup is opt-in and offline by default.
+	MetadataAuto     bool   `json:"metadata_auto"`
 	MetadataEnabled  bool   `json:"metadata_enabled"`
-	MetadataProvider string `json:"metadata_provider,omitempty"` // "" | "wikidata" (local JSON import removed)
+	MetadataProvider string `json:"metadata_provider,omitempty"`
 	// WebGamesEnabled is a default-off operator opt-in. When false, Web Games
 	// navigation/actions/inputs are hidden; existing web data is preserved.
 	WebGamesEnabled bool `json:"web_games_enabled"`
@@ -165,13 +183,19 @@ type Settings struct {
 
 // InventoryRow is one distribution joined with its game, for the Inventory view.
 type InventoryRow struct {
+	HasPlayable bool   `json:"-"`
+	SourceName  string `json:"source_name,omitempty"`
 	Distribution
 	GameTitle   string `json:"game_title"`
-	Status      string `json:"status"` // untested | failed | launches | playable | verified (best report)
+	Status      string `json:"status"` // untested | failed | launches | playable | verified | mixed
 	ReportCount int    `json:"report_count"`
 }
 
 type Report struct {
+	MethodID       string    `json:"method_id"`
+	MethodName     string    `json:"method_name"`
+	Version        string    `json:"version,omitempty"`
+	Runner         string    `json:"runner"`
 	AuthorID       string    `json:"author_id,omitempty"`
 	ID             string    `json:"id"`
 	DistributionID string    `json:"distribution_id"`
@@ -248,7 +272,10 @@ func validResult(r string) bool {
 }
 
 func ValidateGame(g *Game) error {
+	g.Personal = nil
+	g.Completed = 0
 	g.Compatibility = ""
+	g.Artwork = nil
 	g.Title = CleanTitle(g.Title)
 	if g.Title == "" {
 		return fmt.Errorf("%w: title is required", ErrInvalid)
@@ -305,11 +332,9 @@ func ValidateDistribution(d *Distribution) error {
 	if d.SizeBytes != nil && *d.SizeBytes < 0 {
 		return fmt.Errorf("%w: size must not be negative", ErrInvalid)
 	}
-	d.Checklist = dedupePreserve(d.Checklist)
-	// Normalise done flags to parallel Checklist (pad false, truncate).
-	done := make([]bool, len(d.Checklist))
-	copy(done, d.ChecklistDone)
-	d.ChecklistDone = done
+	if err := d.validateGuide(); err != nil {
+		return err
+	}
 	if d.WebURL != "" {
 		if err := ValidateWebURL(d.WebURL); err != nil {
 			return err
@@ -387,8 +412,11 @@ func ValidateSettings(s *Settings) error {
 	if s.DefaultPlatform != "" && !validOSPlatform(s.DefaultPlatform) {
 		return fmt.Errorf("%w: unknown default platform %q", ErrInvalid, s.DefaultPlatform)
 	}
+	if !s.MetadataEnabled {
+		s.MetadataAuto = false
+	}
 	switch s.MetadataProvider {
-	case "", "wikidata":
+	case "", "wikidata", "igdb", "combined":
 	default:
 		return fmt.Errorf("%w: unknown metadata provider %q", ErrInvalid, s.MetadataProvider)
 	}
@@ -411,8 +439,26 @@ func BestStatus(results []string) string {
 }
 
 func ValidateReport(r *Report) error {
-	if !validPlatform(r.Platform) {
-		return fmt.Errorf("%w: unknown platform %q", ErrInvalid, r.Platform)
+	if r.Runner == "" && validPlatform(r.Platform) && r.Platform != "windows" {
+		r.Runner = r.Platform
+		r.Platform = "unknown"
+	}
+	if r.Runner == "" {
+		r.Runner = "native"
+	}
+	if !validOSPlatform(r.Platform) && r.Platform != "unknown" {
+		return fmt.Errorf("%w: unknown OS", ErrInvalid)
+	}
+	switch r.Runner {
+	case "native", "wine", "proton", "lutris", "dosbox", "other":
+	default:
+		return fmt.Errorf("%w: unknown runner", ErrInvalid)
+	}
+	if r.MethodID == "" {
+		r.MethodID = "default"
+	}
+	if r.MethodName == "" {
+		r.MethodName = "Default method"
 	}
 	if !validResult(r.Result) {
 		return fmt.Errorf("%w: unknown result %q", ErrInvalid, r.Result)

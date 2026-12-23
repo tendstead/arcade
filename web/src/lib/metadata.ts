@@ -1,4 +1,37 @@
-import type { Game, MetadataCandidate } from './types';
+import type { Game, MetadataCandidate, MetadataJobState } from './types';
+
+/** Only queued/searching jobs are polled, and only while the modal is open. */
+export function isPollableState(state: MetadataJobState): boolean {
+  return state === 'queued' || state === 'searching';
+}
+
+/** Backoff for local status checks: 1, 2, 4, 8, then 15 seconds capped. */
+export function pollDelayMs(attempt: number): number {
+  const delays = [1000, 2000, 4000, 8000, 15000];
+  return delays[Math.min(Math.max(attempt, 0), delays.length - 1)];
+}
+
+export function metadataStateLabel(state: MetadataJobState): string {
+  return (
+    {
+      idle: 'Idle',
+      queued: 'Queued',
+      searching: 'Searching',
+      review: 'Review available',
+      matched: 'Matched',
+      no_match: 'No match',
+      retry: 'Retry scheduled',
+      attention: 'Needs attention',
+      ignored: 'Ignored'
+    } as Record<MetadataJobState, string>
+  )[state];
+}
+
+export function formatRetryAt(retryAt?: string): string | null {
+  if (!retryAt) return null;
+  const d = new Date(retryAt);
+  return Number.isNaN(d.getTime()) ? retryAt : d.toLocaleString();
+}
 
 export const METADATA_FIELDS = [
   'title',

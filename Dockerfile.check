@@ -15,16 +15,27 @@ COPY web web
 ARG CHECK_RUN
 RUN --mount=type=cache,target=/root/.cache/go-build echo "Verifying $CHECK_RUN" && make check-deps && make check-local && \
     go test -race -p 1 -count=1 ./... && sha256sum -c /tmp/locks
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 make build
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOFLAGS='-ldflags=-X=main.syntheticMetadata=yes' make build
 
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go test -c -o /tmp/metadata.test ./internal/metadata
 FROM postgres:18.7-alpine AS database
 COPY --chmod=644 migrations/*.sql /docker-entrypoint-initdb.d/
 COPY --chmod=644 scripts/metadata-migration.sql /docker-entrypoint-initdb.d/zz_metadata_test.sql
 COPY --chmod=755 scripts/check-restore.sh /docker-entrypoint-initdb.d/zz_restore.sh
 
 FROM chromium AS browser
+COPY --from=tools /tmp/metadata.test /tmp/metadata.test
+RUN mkdir -m 0700 /tmp/fixture-keys /tmp/fixture-games && mkdir /tmp/fixture-games/Library
+RUN mkdir /tmp/fixture-games/Metrics && printf "1234567890" > /tmp/fixture-games/Metrics/test.bin
+RUN cd /tmp/fixture-games/Library && printf 'fixture' > original.txt && cp original.txt copy.txt && mkdir Installed && printf fixture > Installed/content.dat && mkdir ../Transfers && printf "1234567890" > ../Transfers/test.bin
+COPY internal/webbuilds/demo /tmp/signal-demo
+RUN mkdir /tmp/fixture-build && printf '<!doctype html><title>Standalone fixture</title><canvas></canvas><script src="/play.js"></script>' > /tmp/fixture-build/index.html && printf 'document.title="Canvas ready"' > /tmp/fixture-build/play.js && printf '[{"id":"canvas","name":"Canvas","runtime":"wasm","threads":true,"dir":"/tmp/fixture-build","origin":"http://arcade-test.localhost:8081"},{"id":"signal","name":"Signal Catch","origin":"http://signal.localhost:8081","dir":"/tmp/signal-demo","save_adapter":"signal-v1","manual_saves":true,"account_origins":true}]' > /tmp/web-builds.json
+COPY scripts/engine-fixtures.mjs /tmp/engine-fixtures.mjs
+RUN node /tmp/engine-fixtures.mjs
+ENV ARCADE_WEB_BUILDS=/tmp/web-builds.json
+ENV ARCADE_SSH_DIR=/tmp/fixture-keys ARCADE_ALLOWED_ROOTS=/tmp/fixture-games
 WORKDIR /app
 COPY --from=tools /app/arcade ./
 COPY --from=tools /app/web web
 WORKDIR /app/web
-CMD ["npm", "run", "test:e2e"]
+CMD ["sh","-ec","ARCADE_QUEUE_TEST_DSN=$DATABASE_URL /tmp/metadata.test -test.run=^TestPostgresResume$ && exec npm run test:e2e"]

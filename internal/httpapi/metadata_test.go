@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"arcade/internal/domain"
 	"arcade/internal/metadata"
@@ -15,7 +17,7 @@ import (
 func TestMetadataGateApplyFillMissingOnlyAndImportGone(t *testing.T) {
 	st := store.NewMemory()
 	srv := New(st)
-	srv.Metadata = &metadata.Client{BaseURL: "http://127.0.0.1:1/unused", HTTP: http.DefaultClient}
+	srv.Metadata = metadata.NewQueue(st, metadata.Providers(true))
 	ts := httptest.NewServer(asAdmin(t, srv))
 	defer ts.Close()
 	post := func(path, body string) (int, map[string]any) {
@@ -46,15 +48,9 @@ func TestMetadataGateApplyFillMissingOnlyAndImportGone(t *testing.T) {
 	if code, _ := post("/api/games/"+g.ID+"/metadata/import", `{"title":"Imported"}`); code != http.StatusNotFound {
 		t.Fatalf("import endpoint -> %d, want 404", code)
 	}
-	// Apply fills only missing values: genre/developer/title preserved,
-	// year/publisher/description filled.
-	code, v := post("/api/games/"+g.ID+"/metadata/apply", `{"candidate":{"title":"Other","year":2001,"genre":"Strategy","developer":"Other Dev","publisher":"Pub","description":"Desc"}}`)
-	if code != http.StatusOK || v["genre"] != "Manual Genre" || v["developer"] != "Manual Dev" || v["title"] != "Manual Title" || v["publisher"] != "Pub" || v["description"] != "Desc" {
-		t.Fatalf("apply -> %d %+v", code, v)
-	}
-	// Remote cover in a candidate is rejected when it would fill a missing cover.
-	if code, _ := post("/api/games/"+g.ID+"/metadata/apply", `{"candidate":{"title":"X","cover_url":"https://example.test/x.svg"}}`); code != http.StatusBadRequest {
-		t.Fatalf("remote cover apply -> %d", code)
+	// A browser may confirm only a server-generated preview.
+	if code, _ := post("/api/games/"+g.ID+"/metadata/apply", `{"candidate":{"title":"Other","cover_url":"https://example.test/x.svg"}}`); code != 400 {
+		t.Fatalf("untrusted candidate accepted %d", code)
 	}
 	// Web distribution validation preserved.
 	if code, _ := post("/api/games/"+g.ID+"/distributions", `{"label":"Web","kind":"unknown","rel_path":"Web/x.txt","web_url":"http://example.test/x"}`); code != http.StatusBadRequest {
@@ -70,13 +66,16 @@ func TestMetadataLookupReturnsLightweightHitsOnly(t *testing.T) {
 	// Lookup must make exactly one Search call (no per-result enrichment).
 	st := store.NewMemory()
 	srv := New(st)
-	calls := 0
+	var calls atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		w.Write([]byte(`{"search":[{"id":"Q1","label":"Test Game","description":"synthetic"}]}`))
 	}))
 	defer fake.Close()
-	srv.Metadata = &metadata.Client{BaseURL: fake.URL, HTTP: fake.Client()}
+	srv.Metadata = metadata.NewQueue(st, map[string]metadata.Provider{"wikidata": &metadata.Client{BaseURL: fake.URL, HTTP: fake.Client()}})
+	if err := srv.Metadata.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.UpdateSettings(t.Context(), domain.Settings{PreferredPlatforms: []string{"linux"}, MetadataEnabled: true, MetadataProvider: "wikidata"}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,8 +85,11 @@ func TestMetadataLookupReturnsLightweightHitsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || calls != 1 {
-		t.Fatalf("lookup status %d calls %d", resp.StatusCode, calls)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && srv.Metadata.Status(g).State != "review"; {
+		time.Sleep(time.Millisecond)
+	}
+	if resp.StatusCode != http.StatusAccepted || calls.Load() != 1 || srv.Metadata.Status(g).State != "review" {
+		t.Fatalf("lookup status %d calls %d", resp.StatusCode, calls.Load())
 	}
 }
 
@@ -96,4 +98,43 @@ func tsURL(srv *Server, t *testing.T) string {
 	ts := httptest.NewServer(asAdmin(t, srv))
 	t.Cleanup(ts.Close)
 	return ts.URL
+}
+
+func TestQueuePrivateAndNewGamesOptIn(t *testing.T) {
+	st := store.NewMemory()
+	srv := New(st)
+	srv.Metadata = metadata.NewQueue(st, metadata.Providers(true))
+	url := tsURL(srv, t)
+	settings := domain.Settings{MetadataEnabled: true, MetadataProvider: "wikidata", PreferredPlatforms: []string{"linux"}}
+	if _, err := st.UpdateSettings(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	doJSON(t, "POST", url+"/api/games", `{"title":"Explicit only"}`, 201)
+	if len(srv.Metadata.List()) != 0 {
+		t.Fatal("unrequested work")
+	}
+	settings.MetadataAuto = true
+	if _, err := st.UpdateSettings(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	game := doJSON(t, "POST", url+"/api/games", `{"title":"Automatic"}`, 201)
+	if len(srv.Metadata.List()) != 1 {
+		t.Fatal("missing job")
+	}
+	key := demoKey(t, srv, "member")
+	path := "/api/games/" + game["id"].(string) + "/metadata"
+	for _, route := range []string{"/api/metadata", path, path + "/lookup", path + "/preview", path + "/ignore", path + "/apply"} {
+		method := "POST"
+		if route == path || route == "/api/metadata" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, route, nil)
+		req.Header.Set("X-Arcade", "1")
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: key})
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Fatalf("member access %s: %d", route, rec.Code)
+		}
+	}
 }

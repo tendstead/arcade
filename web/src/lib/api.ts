@@ -1,22 +1,31 @@
 import type {
   Account,
+  Personal,
   AccessData,
   BrowseEntry,
-  Candidate,
   Collection,
   Distribution,
+  DownloadLimits,
+  DownloadsData,
   Game,
   GameDetail,
   InventoryRow,
-  MetadataCandidate,
+  MetadataJob,
+  MetadataOverview,
   Report,
   Root,
   Session,
+  SourceCapabilities,
   Settings,
   Source,
+  Statistics,
+  StatisticsScope,
   SshProfile,
+  ReviewPage,
   Summary,
-  WebBuild
+  ServerBackups,
+  WebBuild,
+  WebGame
 } from './types';
 
 let expectedAccount = '';
@@ -57,6 +66,18 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  updatePersonal: (id: string, data: Personal) =>
+    req<void>(`/api/games/${id}/personal`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
+  setArtwork: (id: string, slot: string, file?: File) =>
+    req<void>(
+      `/api/games/${id}/artwork/${slot}`,
+      file
+        ? { method: 'PUT', body: file, headers: { 'Content-Type': file.type } }
+        : { method: 'DELETE' }
+    ),
   getSession: () => req<Session>('/api/session'),
   login: (username: string, password: string) =>
     req<Session>('/api/login', {
@@ -111,18 +132,61 @@ export const api = {
     }),
   deleteDistribution: (id: string) =>
     req<void>(`/api/distributions/${id}`, { method: 'DELETE' }),
+  saveProgress: (
+    distId: string,
+    body: { method_id: string; guide_revision: string; done: boolean[] }
+  ) =>
+    req<void>(`/api/distributions/${distId}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
+  guideUrl: (distId: string, methodId = 'default') =>
+    `/api/distributions/${distId}/guide?method=${encodeURIComponent(methodId)}`,
   addReport: (distId: string, r: Partial<Report>) =>
     req<Report>(`/api/distributions/${distId}/reports`, {
       method: 'POST',
       body: JSON.stringify(r)
     }),
+  getDownloads: () => req<DownloadsData>('/api/downloads'),
+  updateDownloadLimits: (body: DownloadLimits) =>
+    req<void>('/api/downloads/limits', {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
   summary: () => req<Summary>('/api/summary'),
+  getStatistics: (scope: StatisticsScope) =>
+    req<Statistics>(`/api/statistics?scope=${encodeURIComponent(scope)}`),
   inventory: () => req<InventoryRow[]>('/api/inventory'),
   getSettings: () => req<Settings>('/api/settings'),
   updateSettings: (s: Settings) =>
     req<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(s) }),
   listRoots: () => req<Root[]>('/api/sources/roots'),
+  getSourceCapabilities: () =>
+    req<SourceCapabilities>('/api/sources/capabilities'),
   listProfiles: () => req<SshProfile[]>('/api/sources/profiles'),
+  createProfile: (body: {
+    name: string;
+    host: string;
+    port: number;
+    user: string;
+    base_path: string;
+    fingerprint: string;
+  }) =>
+    req<SshProfile>('/api/sources/profiles', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  updateProfile: (id: string, body: { name: string; fingerprint: string }) =>
+    req<SshProfile>(`/api/sources/profiles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
+  deleteProfile: (id: string) =>
+    req<void>(`/api/sources/profiles/${id}`, { method: 'DELETE' }),
+  testProfile: (id: string) =>
+    req<void>(`/api/sources/profiles/${id}/test`, { method: 'POST' }),
+  testSource: (id: string) =>
+    req<void>(`/api/sources/${id}/test`, { method: 'POST' }),
   listSources: () => req<Source[]>('/api/sources'),
   createSource: (s: Partial<Source>) =>
     req<Source>('/api/sources', { method: 'POST', body: JSON.stringify(s) }),
@@ -133,8 +197,27 @@ export const api = {
     }),
   deleteSource: (id: string) =>
     req<void>(`/api/sources/${id}`, { method: 'DELETE' }),
-  scanSource: (id: string) =>
-    req<Candidate[]>(`/api/sources/${id}/scan`, { method: 'POST' }),
+  reviewSource: (id: string, cursor?: string, topLevel = false) =>
+    req<ReviewPage>(`/api/sources/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(cursor ? { cursor } : {}),
+        ...(topLevel ? { top_level: true } : {})
+      })
+    }),
+  compareSource: (id: string, relPath: string) =>
+    req<InventoryRow[]>(`/api/sources/${id}/compare`, {
+      method: 'POST',
+      body: JSON.stringify({ rel_path: relPath })
+    }),
+  relinkSource: (
+    id: string,
+    body: { rel_path: string; distribution_id: string; updated_at: string }
+  ) =>
+    req<Distribution>(`/api/sources/${id}/relink`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
   importCandidate: (
     id: string,
     body: {
@@ -157,14 +240,70 @@ export const api = {
   browseDownloadUrl: (id: string, path: string) =>
     `/api/distributions/${id}/browse/download?path=${encodeURIComponent(path)}`,
   listWebBuilds: () => req<WebBuild[]>('/api/web-builds'),
+  listWebGames: () => req<WebGame[]>('/api/web-games'),
+  createWebGame: (g: WebGame) =>
+    req<WebGame>('/api/web-games', {
+      method: 'POST',
+      body: JSON.stringify({ ...g, updated_at: undefined })
+    }),
+  updateWebGame: (id: string, g: WebGame) =>
+    req<WebGame>(`/api/web-games/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(g)
+    }),
+  deleteWebGame: (id: string) =>
+    req<void>(`/api/web-games/${id}`, { method: 'DELETE' }),
+  listServerBackups: (id: string) =>
+    req<ServerBackups>(`/api/web-games/${encodeURIComponent(id)}/backups`),
+  uploadServerBackup: (
+    id: string,
+    body: {
+      revision: string;
+      consent: true;
+      device?: string;
+      save: Record<string, unknown>;
+    }
+  ) =>
+    req<ServerBackups>(`/api/web-games/${encodeURIComponent(id)}/backups`, {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  deleteServerBackup: (id: string, itemId: string, revision: string) =>
+    req<ServerBackups>(
+      `/api/web-games/${encodeURIComponent(id)}/backups/${encodeURIComponent(itemId)}?revision=${encodeURIComponent(revision)}`,
+      { method: 'DELETE' }
+    ),
+  serverBackupDownloadUrl: (id: string, itemId: string) =>
+    `/api/web-games/${encodeURIComponent(id)}/backups/${encodeURIComponent(itemId)}`,
+  playWebGame: (id: string, manage = false) =>
+    req<{ url: string }>(
+      `/api/web-games/${id}/play${manage ? '?manage=1' : ''}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({})
+      }
+    ),
+  metadataOverview: () => req<MetadataOverview>('/api/metadata'),
+  metadataJob: (gameId: string) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata`),
   metadataLookup: (gameId: string, query: string) =>
-    req<MetadataCandidate[]>(`/api/games/${gameId}/metadata/lookup`, {
+    req<MetadataJob>(`/api/games/${gameId}/metadata/lookup`, {
       method: 'POST',
       body: JSON.stringify({ query })
     }),
-  metadataApply: (gameId: string, candidate: MetadataCandidate) =>
+  metadataPreview: (gameId: string, revision: string, index: number) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata/preview`, {
+      method: 'POST',
+      body: JSON.stringify({ revision, index })
+    }),
+  metadataIgnore: (gameId: string, revision: string) =>
+    req<MetadataJob>(`/api/games/${gameId}/metadata/ignore`, {
+      method: 'POST',
+      body: JSON.stringify({ revision })
+    }),
+  metadataApply: (gameId: string, revision: string) =>
     req<Game>(`/api/games/${gameId}/metadata/apply`, {
       method: 'POST',
-      body: JSON.stringify({ candidate })
+      body: JSON.stringify({ revision })
     })
 };

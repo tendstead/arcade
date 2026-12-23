@@ -1,9 +1,11 @@
 // Command arcade serves the Tendstead Arcade catalog API and, when built,
 // the static web frontend from web/dist. Demo mode uses an in-memory store
-// seeded with synthetic examples only; no files are read or served.
+// seeded with synthetic examples only; only temporary example files are served.
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"flag"
 	"log"
@@ -22,6 +24,7 @@ import (
 	"net"
 )
 
+var syntheticMetadata string // set only by the isolated Docker test build
 func main() {
 	addr := flag.String("addr", envOr("ADDR", "127.0.0.1:8080"), "listen address")
 	demo := flag.Bool("demo", false, "in-memory store with synthetic seed data")
@@ -80,6 +83,7 @@ func main() {
 
 	// Pass 3: operator-configured local web builds on a separate origin.
 	var builds *webbuilds.Config
+	webAddr := envOr("ARCADE_WEB_ADDR", "127.0.0.1:8081")
 	if p := os.Getenv("ARCADE_WEB_BUILDS"); !*demo && p != "" {
 		b, err := webbuilds.Load(p)
 		if err != nil {
@@ -89,15 +93,104 @@ func main() {
 		log.Printf("web builds: %d", len(b.Builds))
 	}
 
+	if !*demo {
+		exposed := []string{"web/dist"}
+		for _, root := range cfg.Roots {
+			exposed = append(exposed, root.Path)
+		}
+		if err := builds.SeparateRoots(exposed); err != nil {
+			log.Fatal(err)
+		}
+		if builds != nil {
+			for _, build := range builds.Builds {
+				exposed = append(exposed, build.Dir)
+			}
+		}
+		if file := os.Getenv("ARCADE_IGDB_TOKEN_FILE"); file != "" && syntheticMetadata != "yes" {
+			if err := sources.CheckSecretLocation(file, exposed...); err != nil {
+				log.Fatal("ARCADE_IGDB_TOKEN_FILE must be an existing private file outside served roots")
+			}
+		}
+		if dir := os.Getenv("ARCADE_SSH_DIR"); dir != "" {
+			vault, err := sources.OpenVault(dir, exposed...)
+			if err != nil {
+				log.Fatalf("ARCADE_SSH_DIR: %v", err)
+			}
+			cfg.Managed = vault
+		}
+	}
+	if *demo {
+		dir, err := os.MkdirTemp("", "arcade-example-*")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		if err = os.Mkdir(filepath.Join(dir, "Library"), 0700); err != nil {
+			log.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "Library", "Example.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
+			log.Fatal(err)
+		}
+		if err = demoCopies(filepath.Join(dir, "Library")); err != nil {
+			log.Fatal(err)
+		}
+		cfg.Roots = []sources.Root{{ID: "demo", Path: dir}}
+		webDir, err := os.MkdirTemp("", "arcade-build-*")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer os.RemoveAll(webDir)
+		host, port, err := net.SplitHostPort(webAddr)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("Demo games require loopback")
+		}
+		builds, err = webbuilds.Demo(webDir, port)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = st.PutWebGame(ctx, domain.WebGame{ID: "signal", Title: "Signal Catch", BuildID: "signal", Description: "Catch the pulse and build a streak in this offline timing game.", Controls: "Tap or press Space", Saves: "localStorage", Checks: map[string]bool{}, Collections: []string{"Family"}, Updated: time.Now().UTC()}, false); err != nil {
+			log.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "Library", "Second copy.txt"), []byte("Synthetic Arcade fixture"), 0600); err != nil {
+			log.Fatal(err)
+		}
+		example, err := st.CreateSource(ctx, domain.Source{Name: "Example library", Kind: domain.SourceLocal, RootID: "demo", Subpath: "Library", Enabled: true})
+		if err != nil {
+			log.Fatal(err)
+		}
+		// Sparse synthetic payload for trying native downloads at a visible speed.
+		file, err := os.Create(filepath.Join(dir, "Library", "Signal demo.bin"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = file.Truncate(32 << 20); err != nil {
+			log.Fatal(err)
+		}
+		if err = file.Close(); err != nil {
+			log.Fatal(err)
+		}
+		games, err := st.ListGames(ctx, "Alpine Signal")
+		if err != nil || len(games) != 1 {
+			log.Fatal("Missing synthetic game")
+		}
+		if _, err = st.AddDistribution(ctx, domain.Distribution{GameID: games[0].ID, SourceID: example.ID, Label: "Transfer demo", Kind: domain.KindUnknown, RelPath: "Signal demo.bin", SizeBytes: int64Ptr(32 << 20)}); err != nil {
+			log.Fatal(err)
+		}
+
+	}
 	mux := http.NewServeMux()
 	api := httpapi.New(st)
 	api.Access = directory
 	api.Sources = cfg
-	api.Metadata = metadata.New()
+	api.SyntheticMetadata = *demo || syntheticMetadata == "yes"
+	api.Metadata = metadata.NewQueue(st, metadata.Providers(api.SyntheticMetadata))
+	if err := api.Metadata.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
 	api.WebBuilds = builds
 	mux.Handle("/api/", api.Handler())
 	// Support opening navigation links in a new tab as well as hash navigation.
-	for _, path := range []string{"/inventory", "/settings"} {
+	for _, path := range []string{"/inventory", "/settings", "/downloads", "/statistics", "/web-games"} {
 		mux.Handle("GET "+path, http.RedirectHandler("/#"+path, http.StatusFound))
 	}
 	if dir := filepath.Join("web", "dist"); dirExists(dir) {
@@ -105,10 +198,10 @@ func main() {
 		log.Print("serving web/dist")
 	}
 	if builds != nil {
-		webAddr := envOr("ARCADE_WEB_ADDR", "127.0.0.1:8081")
+
 		go func() {
 			log.Printf("web builds listening on %s (isolated origin, no catalog API)", webAddr)
-			if err := http.ListenAndServe(webAddr, api.WebGamesHandler(builds.Handler())); err != nil {
+			if err := http.ListenAndServe(webAddr, api.PlayHandler()); err != nil {
 				log.Printf("web builds server stopped: %v", err)
 			}
 		}()
@@ -175,6 +268,27 @@ func seed(ctx context.Context, st store.Store) error {
 		{"Dune Relay", "Directory", domain.KindDirectory, "Library/Dune Relay/game"},
 	}
 	for i, fd := range fictional {
+		if fd.title == "Alpine Signal" {
+			d, err := st.AddDistribution(ctx, domain.Distribution{GameID: ids[fd.title], Label: fd.label, Kind: fd.kind, RelPath: fd.rel, SizeBytes: int64Ptr(80000000), Version: "1.2", Runtime: "Windows", Checklist: []string{"Extract the archive into a writable folder", "Keep the Data folder beside Signal.exe"}, KnownIssues: "Switch to windowed mode if the screen stays black.", Guide: domain.Guide{MethodName: "Portable", RunSteps: []string{"Open Signal.exe", "Select a new profile"}, Methods: []domain.GuideMethod{{ID: "wine", Name: "Wine", Runtime: "Wine 9", Checklist: []string{"Extract the archive", "Create a separate Wine prefix"}, RunSteps: []string{"Open Signal.exe with Wine"}}}}})
+			if err != nil {
+				return err
+			}
+			for _, r := range []domain.Report{
+				{Platform: "linux", Runner: "wine", Runtime: "Wine 9", MethodID: "wine", MethodName: "Wine", Result: domain.ResultPlayable, Notes: "Windowed mode works."},
+				{Platform: "windows", Runner: "native", MethodID: "default", MethodName: "Portable", Result: domain.ResultFailed, Notes: "Black screen in fullscreen mode."},
+			} {
+				r.DistributionID = d.ID
+				r.TestedOn = time.Now().UTC()
+				r.Version = d.Version
+				if _, err := st.AddReport(ctx, r); err != nil {
+					return err
+				}
+			}
+			if _, err := st.AddDistribution(ctx, domain.Distribution{GameID: ids[fd.title], Label: "Summit expansion", Kind: domain.KindInstaller, RelPath: "Library/Alpine Signal/summit.exe", Checklist: []string{"Install the base game first", "Choose the same installation folder"}, Guide: domain.Guide{Role: "expansion"}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := add(fd.title, fd.label, fd.kind, fd.rel, int64Ptr(int64(80_000_000+i*10_000_000)), []string{"Extract or run", "Test launch"}); err != nil {
 			return err
 		}
@@ -188,3 +302,28 @@ func seed(ctx context.Context, st store.Store) error {
 
 func intPtr(v int) *int       { return &v }
 func int64Ptr(v int64) *int64 { return &v }
+
+// demoCopies shows one installed folder and one independently downloadable archive.
+func demoCopies(root string) error {
+	folder := filepath.Join(root, "Example installation")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		return err
+	}
+	contents := []byte("Synthetic installation fixture")
+	if err := os.WriteFile(filepath.Join(folder, "content.dat"), contents, 0600); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	file, err := writer.Create("content.dat")
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(contents); err != nil {
+		return err
+	}
+	if err = writer.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "Example archive.zip"), buf.Bytes(), 0600)
+}

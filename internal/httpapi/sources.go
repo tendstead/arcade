@@ -3,10 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"io"
+
 	"net/http"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"arcade/internal/domain"
@@ -15,6 +14,15 @@ import (
 
 // Server.Sources is operator configuration; nil means default-deny.
 func (s *Server) registerSources(mux *http.ServeMux) {
+	s.route(mux, "GET /api/sources/capabilities", s.capabilities)
+	s.route(mux, "POST /api/sources/profiles", s.manageProfile)
+	s.route(mux, "PUT /api/sources/profiles/{id}", s.manageProfile)
+	s.route(mux, "DELETE /api/sources/profiles/{id}", s.manageProfile)
+	s.route(mux, "POST /api/sources/profiles/{profile}/test", s.testStorage)
+	s.route(mux, "POST /api/sources/{id}/test", s.testStorage)
+	s.route(mux, "POST /api/sources/{id}/review", s.reviewSource)
+	s.route(mux, "POST /api/sources/{id}/compare", s.compareSource)
+	s.route(mux, "POST /api/sources/{id}/relink", s.compareSource)
 	s.route(mux, "GET /api/sources/roots", s.listRoots)
 	s.route(mux, "GET /api/sources/profiles", s.listProfiles)
 	s.route(mux, "GET /api/sources", s.listSources)
@@ -37,12 +45,7 @@ func (s *Server) listRoots(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) listProfiles(w http.ResponseWriter, _ *http.Request) {
-	// Only non-secret metadata: Profile.KeyFile/KnownHostsFile have json:"-".
-	profiles := []sources.Profile{}
-	if s.Sources != nil && len(s.Sources.Profiles) > 0 {
-		profiles = s.Sources.Profiles
-	}
-	writeJSON(w, http.StatusOK, profiles)
+	writeJSON(w, 200, s.Sources.AllProfiles())
 }
 
 func (s *Server) validateSourceRefs(src domain.Source) error {
@@ -106,15 +109,36 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	old, err := s.Store.GetSource(r.Context(), src.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if old.Kind != src.Kind || old.RootID != src.RootID || old.ProfileID != src.ProfileID || old.Subpath != src.Subpath {
+		problem(w, 409, "Create a separate source for a different location")
+		return
+	}
 	updated, err := s.Store.UpdateSource(r.Context(), src)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	if !updated.Enabled {
+		delete(s.reviews, src.ID)
+		if err = s.unavailable(r.Context(), src.ID); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) {
+	delete(s.reviews, r.PathValue("id"))
+	if err := s.unavailable(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if err := s.Store.DeleteSource(r.Context(), r.PathValue("id")); err != nil {
 		writeErr(w, err)
 		return
@@ -164,7 +188,7 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err2 := sources.ConnectSFTP(r.Context(), prof)
 		if err2 != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err2.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err2)})
 			return
 		}
 		defer fs.Close()
@@ -174,7 +198,7 @@ func (s *Server) scanSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "scan failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "scan failed: " + storageMessage(err)})
 		return
 	}
 	assoc := s.associatedPaths(r.Context(), src.ID)
@@ -196,11 +220,13 @@ type importRequest struct {
 }
 
 func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
-	src, err := s.Store.GetSource(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, err)
+	ctx, cancel := context.WithTimeout(r.Context(), sources.OpTimeout)
+	defer cancel()
+	src, loc, ok := s.location(w, r.WithContext(ctx))
+	if !ok {
 		return
 	}
+	defer loc.Close()
 	var req importRequest
 	if !decode(w, r, &req) {
 		return
@@ -209,14 +235,22 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if req.Kind == "" {
-		req.Kind = domain.KindUnknown
-	}
-	// Verify the candidate still exists (read-only stat) before cataloguing.
-	if err := s.verifyCandidate(r.Context(), src, req.RelPath); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+	candidate, sig, err := loc.Inspect(req.RelPath)
+	if err != nil {
+		problem(w, 502, storageMessage(err))
 		return
 	}
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = path.Base(req.RelPath)
+	}
+	dist := domain.Distribution{Label: label, Kind: candidate.Kind, SourceID: src.ID}
+	observe(&dist, candidate, sig)
+	if err = domain.ValidateDistribution(&dist); err != nil {
+		writeErr(w, err)
+		return
+	}
+	var created domain.Game
 	gameID := req.GameID
 	if gameID == "" {
 		if strings.TrimSpace(req.Title) == "" {
@@ -229,51 +263,21 @@ func (s *Server) importCandidate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		gameID = g.ID
+		created = g
 	} else if _, err := s.Store.GetGame(r.Context(), gameID); err != nil {
 		writeErr(w, err)
 		return
 	}
-	label := strings.TrimSpace(req.Label)
-	if label == "" {
-		label = path.Base(req.RelPath)
-	}
-	d, err := s.Store.AddDistribution(r.Context(), domain.Distribution{
-		GameID: gameID, Label: label, Kind: req.Kind, RelPath: req.RelPath, SourceID: src.ID,
-	})
+	dist.GameID = gameID
+	d, err := s.Store.AddDistribution(r.Context(), dist)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, d)
-}
-
-func (s *Server) verifyCandidate(ctx context.Context, src domain.Source, rel string) error {
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			return errors.New("allowlisted root no longer configured")
-		}
-		_, _, err := sources.ResolveLocal(root.Path, src.Subpath, rel)
-		return err
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			return errors.New("SSH profile no longer configured")
-		}
-		fs, err := sources.ConnectSFTP(ctx, prof)
-		if err != nil {
-			return err
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, rel)
-		if err != nil {
-			return err
-		}
-		_, err = fs.Stat(ctx, target)
-		return err
+	if created.ID != "" {
+		s.queueNewGame(r, created)
 	}
-	return domain.ErrInvalid
+	writeJSON(w, http.StatusCreated, d)
 }
 
 // resolveDistribution returns the source + distribution, or writes an error.
@@ -292,6 +296,14 @@ func (s *Server) resolveDistribution(w http.ResponseWriter, r *http.Request) (do
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the source for this distribution was removed"})
 		return domain.Source{}, domain.Distribution{}, false
 	}
+	if !src.Enabled {
+		problem(w, 409, "Source disabled")
+		return domain.Source{}, domain.Distribution{}, false
+	}
+	if d.Availability != "" && d.Availability != "available" {
+		problem(w, 409, "File unavailable or changed. Rescan in Inventory.")
+		return domain.Source{}, domain.Distribution{}, false
+	}
 	return src, d, true
 }
 
@@ -304,63 +316,7 @@ func (s *Server) downloadDistribution(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "directory distribution: browse it and download individual files"})
 		return
 	}
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
-			return
-		}
-		target, info, err := sources.ResolveLocal(root.Path, src.Subpath, d.RelPath)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-			return
-		}
-		if info.IsDir() {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "path is a directory; browse it instead"})
-			return
-		}
-		f, err := openLocal(target)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file unavailable"})
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(target)+`"`)
-		http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "SSH profile no longer configured"})
-			return
-		}
-		fs, err := sources.ConnectSFTP(r.Context(), prof)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err.Error()})
-			return
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, d.RelPath)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		st, err := fs.Stat(r.Context(), target)
-		if err != nil || st.IsDir || st.Mode&0o170000 == 0o120000 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		rc, err := fs.Open(r.Context(), target)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + err.Error()})
-			return
-		}
-		defer rc.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(target)+`"`)
-		w.Header().Set("Content-Length", itoa(st.Size))
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
-	}
+	s.streamFile(w, r, src, d, "")
 }
 
 func (s *Server) browseDistribution(w http.ResponseWriter, r *http.Request) {
@@ -393,14 +349,14 @@ func (s *Server) browseDistribution(w http.ResponseWriter, r *http.Request) {
 		}
 		fs, err2 := sources.ConnectSFTP(r.Context(), prof)
 		if err2 != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err2.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + storageMessage(err2)})
 			return
 		}
 		defer fs.Close()
 		entries, err = sources.ListRemote(r.Context(), fs, prof.BasePath, src.Subpath, joinRel(d.RelPath, rel))
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "browse failed: " + err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "browse failed: " + storageMessage(err)})
 		return
 	}
 	if entries == nil {
@@ -419,60 +375,11 @@ func (s *Server) browseDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	full := joinRel(d.RelPath, rel)
-	switch src.Kind {
-	case domain.SourceLocal:
-		root, ok := s.Sources.Root(src.RootID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "allowlisted root no longer configured"})
-			return
-		}
-		target, info, err := sources.ResolveLocal(root.Path, src.Subpath, full)
-		if err != nil || info.IsDir() {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		f, err := openLocal(target)
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file unavailable"})
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filepath.Base(target)+`"`)
-		http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
-	case domain.SourceSFTP:
-		prof, ok := s.Sources.Profile(src.ProfileID)
-		if !ok {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "SSH profile no longer configured"})
-			return
-		}
-		fs, err := sources.ConnectSFTP(r.Context(), prof)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SFTP connection failed: " + err.Error()})
-			return
-		}
-		defer fs.Close()
-		target, err := sources.JoinRemote(prof.BasePath, src.Subpath, full)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		st, err := fs.Stat(r.Context(), target)
-		if err != nil || st.IsDir {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found in source"})
-			return
-		}
-		rc, err := fs.Open(r.Context(), target)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot open file: " + err.Error()})
-			return
-		}
-		defer rc.Close()
-		w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(target)+`"`)
-		w.Header().Set("Content-Length", itoa(st.Size))
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, io.LimitReader(rc, sources.MaxDownload))
+	if d.Kind != domain.KindDirectory {
+		problem(w, 409, "Expected a directory")
+		return
 	}
+	s.streamFile(w, r, src, d, rel)
 }
 
 func joinRel(base, rel string) string {

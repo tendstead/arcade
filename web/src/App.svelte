@@ -1,19 +1,18 @@
 <script lang="ts">
-  import { AppShell } from '@tendstead/ui';
+  import { AppShell, Modal } from '@tendstead/ui';
   import '@tendstead/ui/theme.css';
   import { api, bindAccount } from './lib/api';
   import {
-    formatSize,
+    allMethods,
+    availabilityLabel,
+    formatObservedSize,
     isSafeArtworkURL,
-    isSafeGuideURL,
-    isSafeWebURL,
     kindLabel,
-    platformLabel,
     type Distribution,
     type Game,
+    type Personal,
     type GameDetail,
-    type Settings,
-    type WebBuild
+    type Settings
   } from './lib/types';
   import { createSyncer, type SyncStatus } from './lib/sync';
   import { untrack } from 'svelte';
@@ -28,16 +27,26 @@
   import GameForm from './components/GameForm.svelte';
   import DistributionForm from './components/DistributionForm.svelte';
   import ReportForm from './components/ReportForm.svelte';
+  import Artwork from './components/Artwork.svelte';
+  import InstallationGuide from './components/InstallationGuide.svelte';
+  import CompatibilityPanel from './components/CompatibilityPanel.svelte';
   import InventoryView from './components/InventoryView.svelte';
+  import PersonalGame from './components/PersonalGame.svelte';
+  import DownloadsView from './components/DownloadsView.svelte';
+  import StatisticsView from './components/StatisticsView.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import BrowsePanel from './components/BrowsePanel.svelte';
   import MetadataModal from './components/MetadataModal.svelte';
+  import WebGamesView from './components/WebGamesView.svelte';
   import GameCard from './components/GameCard.svelte';
   import { onMount } from 'svelte';
 
   type Route =
     | { name: 'library' }
+    | { name: 'downloads' }
     | { name: 'inventory' }
+    | { name: 'statistics' }
+    | { name: 'web-games' }
     | { name: 'game'; id: string; dist?: string }
     | { name: 'settings' };
   function parseHash(): Route {
@@ -51,7 +60,10 @@
         dist: params.get('dist') ?? undefined
       };
     }
+    if (pathPart === '/downloads') return { name: 'downloads' };
     if (pathPart === '/inventory') return { name: 'inventory' };
+    if (pathPart === '/statistics') return { name: 'statistics' };
+    if (pathPart === '/web-games') return { name: 'web-games' };
     if (pathPart === '/settings') return { name: 'settings' };
     return { name: 'library' };
   }
@@ -61,6 +73,10 @@
 
   let route = $state<Route>(parseHash());
   let games = $state<Game[]>([]);
+  let favouritesOnly = $state(false);
+  const shownGames = $derived(
+    favouritesOnly ? games.filter((g) => g.personal?.favourite) : games
+  );
   let detail = $state<GameDetail | null>(null);
   let settings = $state<Settings>({
     preferred_platforms: ['linux', 'windows'],
@@ -68,29 +84,48 @@
   });
   let query = $state('');
   let error = $state('');
+  const cover = $derived(detail?.game.artwork?.cover ?? detail?.game.cover_url);
+  const scene = $derived(detail?.game.artwork?.banner ?? cover);
+  const downloads = $derived(
+    detail?.distributions.filter(
+      (d) => d.source_id && (!d.availability || d.availability === 'available')
+    ) ?? []
+  );
+  let picking = $state(false);
+  function showFile(id: string, browse = false) {
+    picking = false;
+    highlightDist = id;
+    activeTab = 'files';
+    if (browse) browseFor = id;
+    requestAnimationFrame(() =>
+      document
+        .getElementById('dist-' + id)
+        ?.scrollIntoView({ block: 'nearest' })
+    );
+  }
   let highlightDist = $state('');
   let activeTab = $state<
     'overview' | 'installation' | 'files' | 'compatibility' | 'history'
   >('overview');
   let gameForm = $state<{ game: Game | null } | null>(null);
   let distForm = $state<{ dist: Distribution | null } | null>(null);
-  let reportFor = $state<{ id: string; label: string } | null>(null);
+  let reportFor = $state<{
+    id: string;
+    label: string;
+    methodId?: string;
+  } | null>(null);
+  const reportDist = $derived(
+    reportFor && detail
+      ? detail.distributions.find((d) => d.id === reportFor!.id)
+      : undefined
+  );
   let browseFor = $state<string | null>(null);
   let metadataFor = $state<Game | null>(null);
-  let webBuilds = $state<WebBuild[]>([]);
-  const webEnabled = $derived(!!settings.web_games_enabled);
-  $effect(() => {
-    if (!webEnabled || !isAdmin) {
-      webBuilds = [];
-      return;
-    }
-    api
-      .listWebBuilds()
-      .then((b) => (webBuilds = b))
-      .catch(() => (webBuilds = []));
-  });
-  const webAddr = $derived(
-    import.meta.env.VITE_WEB_ADDR ?? 'http://127.0.0.1:8081'
+  let webGamesGate = $state<'loading' | 'ok' | 'disabled' | 'denied'>(
+    'loading'
+  );
+  const webGamesVisible = $derived(
+    isAdmin ? !!settings.web_games_enabled : !!settings.web_games_available
   );
   let displayName = $state(untrack(() => account.profile.display_name));
   let themePref = $state<ThemePref>(untrack(() => account.profile.theme));
@@ -191,8 +226,21 @@
       highlightDist = route.dist ?? '';
       activeTab = route.dist ? 'files' : 'overview';
       await Promise.all([loadDetail(route.id), loadSettings()]);
-    } else if (route.name === 'inventory') {
+    } else if (
+      route.name === 'inventory' ||
+      route.name === 'downloads' ||
+      route.name === 'statistics'
+    ) {
       await loadSettings();
+    } else if (route.name === 'web-games') {
+      webGamesGate = 'loading';
+      await loadSettings();
+      webGamesGate =
+        isAdmin && !settings.web_games_enabled
+          ? 'disabled'
+          : isAdmin || settings.web_games_available
+            ? 'ok'
+            : 'denied';
     }
   }
   onMount(() => {
@@ -216,9 +264,20 @@
     void syncer
       .resume((key, payload) => {
         const [kind, id] = key.split(':');
+        if (kind === 'personal')
+          return api.updatePersonal(id, payload as Personal);
         if (kind === 'game') return api.updateGame(id, payload as Game);
         if (kind === 'dist')
           return api.updateDistribution(id, payload as Distribution);
+        if (kind === 'progress')
+          return api.saveProgress(
+            id,
+            payload as {
+              method_id: string;
+              guide_revision: string;
+              done: boolean[];
+            }
+          );
         return api.updateSettings(payload as Settings);
       })
       .then(applyRoute);
@@ -278,37 +337,35 @@
     await api.deleteDistribution(id);
     if (detail) await loadDetail(detail.game.id);
   }
-  function toggleStep(distId: string, index: number) {
-    if (!detail) return;
-    const d = detail.distributions.find((x) => x.id === distId);
-    if (!d) return;
-    const done = [...(d.checklist_done ?? [])];
-    while (done.length < (d.checklist?.length ?? 0)) done.push(false);
-    done[index] = !done[index];
-    const payload = { ...d, checklist_done: done };
-    syncer.schedule(`dist:${distId}`, payload, (p) =>
-      api.updateDistribution(distId, p as Distribution)
-    );
-    detail = {
-      ...detail,
-      distributions: detail.distributions.map((x) =>
-        x.id === distId ? { ...x, checklist_done: done } : x
-      )
-    };
+  function openReport(distId: string, methodId?: string) {
+    const d = detail?.distributions.find((x) => x.id === distId);
+    if (d) reportFor = { id: d.id, label: d.label, methodId };
   }
   const pathname = $derived(
     route.name === 'game'
       ? '/'
-      : route.name === 'inventory'
-        ? '/inventory'
-        : route.name === 'settings'
-          ? '/settings'
-          : '/'
+      : route.name === 'downloads'
+        ? '/downloads'
+        : route.name === 'inventory'
+          ? '/inventory'
+          : route.name === 'statistics'
+            ? '/statistics'
+            : route.name === 'web-games'
+              ? '/web-games'
+              : route.name === 'settings'
+                ? '/settings'
+                : '/'
   );
   // Path destinations (no hash): AppShell strips fragments when computing
   // active paths, so onNavigate maps the path back to a hash route.
-  const destinations = [
+  const destinations = $derived([
     { id: 'library', label: 'Library', href: '/', match: 'exact' as const },
+    {
+      id: 'downloads',
+      label: 'Downloads',
+      href: '/downloads',
+      match: 'exact' as const
+    },
     {
       id: 'inventory',
       label: 'Inventory',
@@ -316,20 +373,39 @@
       match: 'exact' as const
     },
     {
+      id: 'statistics',
+      label: 'Statistics',
+      href: '/statistics',
+      match: 'exact' as const
+    },
+    {
+      id: 'web-games',
+      label: 'Web Games',
+      href: '/web-games',
+      match: 'exact' as const,
+      visible: webGamesVisible
+    },
+    {
       id: 'settings',
       label: 'Settings',
       href: '/settings',
       match: 'exact' as const
     }
-  ];
+  ]);
   const pageTitle = $derived(
     route.name === 'game'
       ? (detail?.game.title ?? 'Game')
-      : route.name === 'inventory'
-        ? 'Inventory'
-        : route.name === 'settings'
-          ? 'Settings'
-          : 'Library'
+      : route.name === 'downloads'
+        ? 'Downloads'
+        : route.name === 'inventory'
+          ? 'Inventory'
+          : route.name === 'statistics'
+            ? 'Statistics'
+            : route.name === 'web-games'
+              ? 'Web Games'
+              : route.name === 'settings'
+                ? 'Settings'
+                : 'Library'
   );
   const statusLabel = $derived(
     {
@@ -368,7 +444,12 @@
   {pageTitle}
   {pathname}
   {destinations}
-  mobilePrimaryIds={['library', 'inventory', 'settings']}
+  mobilePrimaryIds={[
+    'library',
+    'downloads',
+    'inventory',
+    webGamesVisible ? 'web-games' : 'statistics'
+  ]}
   primaryAction={route.name === 'library' && canCreate
     ? {
         id: 'add',
@@ -449,30 +530,41 @@
           aria-label="Search games"
         />
       </label>
+      <button
+        type="button"
+        aria-pressed={favouritesOnly}
+        onclick={() => (favouritesOnly = !favouritesOnly)}
+      >
+        {favouritesOnly ? '★' : '☆'} Favourites
+      </button>
       <span class="muted">
-        {games.length}
-        {games.length === 1 ? 'game' : 'games'}
+        {shownGames.length}
+        {shownGames.length === 1 ? 'game' : 'games'}
       </span>
     </div>
-    {#if games.length === 0}
+    {#if shownGames.length === 0}
       <div class="empty">
         <h2>No games found</h2>
         <p>
-          {query
-            ? 'Try another title or clear the search.'
-            : canCreate
-              ? 'Choose Add game to start your library.'
-              : 'No games are available to you yet.'}
+          {favouritesOnly
+            ? 'No matching favourites. Turn off the filter to see other games.'
+            : query
+              ? 'Try another title or clear the search.'
+              : canCreate
+                ? 'Choose Add game to start your library.'
+                : 'No games are available to you yet.'}
         </p>
       </div>
     {:else}
       <div class="cover-grid">
-        {#each games as g (g.id)}
+        {#each shownGames as g (g.id)}
           <GameCard
             status={g.compatibility}
+            favourite={g.personal?.favourite}
+            downloaded={g.completed}
             title={g.title}
             year={g.year}
-            coverUrl={g.cover_url}
+            coverUrl={g.artwork?.cover ?? g.cover_url}
             rating={g.rating}
             voteCount={g.vote_count}
             onclick={() => navigate(`#/games/${g.id}`)}
@@ -480,14 +572,35 @@
         {/each}
       </div>
     {/if}
+  {:else if route.name === 'downloads'}
+    <DownloadsView
+      {isAdmin}
+      onOpenGame={(id, distId) =>
+        navigate(`#/games/${id}?dist=${encodeURIComponent(distId)}`)}
+    />
   {:else if route.name === 'inventory'}
     <InventoryView
+      {isAdmin}
       showUntestedFirst={settings.show_untested_first}
       onOpenGame={(id, distId) =>
         navigate(`#/games/${id}?dist=${encodeURIComponent(distId)}`)}
     />
+  {:else if route.name === 'statistics'}
+    <StatisticsView {isAdmin} />
+  {:else if route.name === 'web-games'}
+    {#if webGamesGate === 'loading'}<p role="status">Loading…</p>
+    {:else if webGamesGate === 'disabled'}<div class="empty">
+        <h2>Web Games are turned off</h2>
+        <p>An administrator can enable Web Games in Settings.</p>
+      </div>
+    {:else if webGamesGate === 'denied'}<div class="empty">
+        <h2>No web games available</h2>
+        <p>You have not been granted access to any published web games.</p>
+      </div>
+    {:else}<WebGamesView {isAdmin} />{/if}
   {:else if route.name === 'settings'}
     <SettingsView
+      onWebChange={(enabled) => (settings.web_games_enabled = enabled)}
       onNameChange={(name) => (displayName = name)}
       {syncer}
       {account}
@@ -498,10 +611,14 @@
       ← Back to library
     </button>
     <header class="banner">
-      {#if detail.game.cover_url && isSafeArtworkURL(detail.game.cover_url)}
-        <img class="scene" src={detail.game.cover_url} alt="" /><img
+      {#if scene && isSafeArtworkURL(scene)}<img
+          class="scene"
+          src={scene}
+          alt=""
+        />{/if}
+      {#if cover && isSafeArtworkURL(cover)}<img
           class="banner-cover"
-          src={detail.game.cover_url}
+          src={cover}
           alt=""
         />
       {:else}
@@ -524,10 +641,23 @@
             )}{#if detail.game.vote_count !== undefined}
               · {detail.game.vote_count} votes{/if}
           </p>{/if}
-        {#if canEdit || canCreate}<nav
+        {#if downloads.length || canEdit || canCreate}<nav
             class="action-group"
             aria-label="Game actions"
           >
+            {#if downloads.length === 1 && downloads[0].kind !== 'directory'}<a
+                class="btn"
+                href={api.downloadUrl(downloads[0].id)}
+                download
+              >
+                Download
+              </a>
+            {:else if downloads.length}<button
+                type="button"
+                onclick={() => (picking = true)}
+              >
+                Download options
+              </button>{/if}
             {#if canEdit}<button
                 type="button"
                 onclick={() => (gameForm = { game: detail!.game })}
@@ -550,6 +680,35 @@
       </div>
     </header>
 
+    <Modal bind:open={picking} title="Download options">
+      <div class="picker">
+        {#each downloads as d (d.id)}
+          <div>
+            <strong>{d.label}{d.version ? ' · ' + d.version : ''}</strong>
+            <span class="muted">
+              {kindLabel(d.kind)} · {formatObservedSize(
+                d.size_bytes,
+                d.partial_bytes
+              )}
+            </span>
+            {#if d.kind === 'directory'}<button
+                type="button"
+                onclick={() => showFile(d.id, true)}
+              >
+                Browse files
+              </button>
+            {:else}<a
+                class="btn"
+                href={api.downloadUrl(d.id)}
+                download
+                onclick={() => (picking = false)}
+              >
+                Download
+              </a>{/if}
+          </div>
+        {/each}
+      </div>
+    </Modal>
     <div class="tabs" role="tablist" aria-label="Game sections">
       {#each tabs as [id, label], index (id)}
         <button
@@ -569,64 +728,49 @@
 
     {#if activeTab === 'overview'}
       <section aria-label="Overview">
+        {#key detail.game.id}<PersonalGame
+            game={detail.game}
+            {syncer}
+            onchange={(p) => {
+              if (detail) detail.game.personal = p;
+            }}
+          />{/key}
+        <div class="editions">
+          {#each detail.distributions as d (d.id)}<button
+              type="button"
+              onclick={() => showFile(d.id)}
+            >
+              {d.label}{d.version ? ' · ' + d.version : ''}
+              <span class="badge">
+                {d.role === 'base' || !d.role ? kindLabel(d.kind) : d.role}
+              </span>
+            </button>{/each}
+        </div>
         {#if detail.game.description}<p>{detail.game.description}</p>{/if}
         {#each detail.game.tags ?? [] as t, i (i)}<span class="badge">
             {t}
           </span>{/each}
         {#if !detail.game.description}<p class="muted">
-            No description yet. Use Find metadata or Edit game to add one.
+            No description yet.{#if canCreate}
+              Use Find metadata or Edit game to add one.{/if}
           </p>{/if}
       </section>
+      {#key detail.game.id}<Artwork
+          game={detail.game}
+          {isAdmin}
+          refresh={() => loadDetail(detail!.game.id)}
+        />{/key}
     {:else if activeTab === 'installation'}
       <section aria-label="Installation">
-        {#if detail.distributions.length === 0}<div class="empty">
-            <p>No distributions yet.</p>
-          </div>{/if}
-        {#each detail.distributions as d (d.id)}
-          <section class="panel" aria-label={`Installation for ${d.label}`}>
-            <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
-            <p>
-              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
-                ? ` · v${d.version}`
-                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
-            </p>
-            {#if d.checklist?.length}
-              <fieldset class="guide">
-                <legend>Install / run steps</legend>
-                {#each d.checklist as step, i (i)}<label class="check">
-                    <input
-                      type="checkbox"
-                      checked={d.checklist_done?.[i] ?? false}
-                      disabled={!canEdit}
-                      onchange={() => toggleStep(d.id, i)}
-                    />
-                    {step}
-                  </label>{/each}
-              </fieldset>
-            {/if}
-            {#if d.known_issues}<p>
-                <strong>Known issues:</strong>
-                {d.known_issues}
-              </p>{/if}
-            {#if d.compatibility_notes}<p>
-                <strong>Compatibility:</strong>
-                {d.compatibility_notes}
-              </p>{/if}
-            {#if d.patch_notes}<p>
-                <strong>Patch:</strong>
-                {d.patch_notes}
-              </p>{/if}
-            {#if d.mod_notes}<p><strong>Mods:</strong> {d.mod_notes}</p>{/if}
-            {#if d.links?.length}<ul class="links">
-                {#each d.links as l, i (i)}{#if isSafeGuideURL(l.url)}<li>
-                      <a href={l.url} target="_blank" rel="noopener noreferrer">
-                        {l.label} ↗
-                      </a>
-                    </li>{/if}{/each}
-              </ul>{/if}
-            {#if d.notes}<p>{d.notes}</p>{/if}
-          </section>
-        {/each}
+        <InstallationGuide
+          onProgress={(id, method, done) => {
+            const d = detail?.distributions.find((x) => x.id === id);
+            if (d) d.progress = { ...d.progress, [method]: done };
+          }}
+          distributions={detail.distributions}
+          {syncer}
+          onAddReport={openReport}
+        />
       </section>
     {:else if activeTab === 'files'}
       <section aria-label="Files">
@@ -641,33 +785,18 @@
           >
             <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
             <p>
-              <code>{d.rel_path}</code> · {formatSize(d.size_bytes)}{d.version
-                ? ` · v${d.version}`
-                : ''}{d.runtime ? ` · ${d.runtime}` : ''}
+              <code>{d.rel_path}</code> · {formatObservedSize(
+                d.size_bytes,
+                d.partial_bytes
+              )}{d.version ? ` · v${d.version}` : ''}{d.runtime
+                ? ` · ${d.runtime}`
+                : ''}
             </p>
-            {#if webEnabled && isAdmin && d.web_url && isSafeWebURL(d.web_url)}<p>
-                <a href={d.web_url} target="_blank" rel="noopener noreferrer">
-                  Open external game link ↗
-                </a>
-                <span class="muted">
-                  (external site — not local or offline)
-                </span>
-              </p>{/if}
-            {#if webEnabled && isAdmin && d.web_build_id}<p>
-                <a
-                  class="btn"
-                  href={`${webAddr}/${d.web_build_id}/`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Play local web build{webBuilds.find(
-                    (b) => b.id === d.web_build_id
-                  )
-                    ? ` — ${webBuilds.find((b) => b.id === d.web_build_id)!.name}`
-                    : ''}
-                </a> <span class="muted">(isolated origin, single-player)</span>
-              </p>{/if}
-            {#if d.source_id}
+            {#if d.source_id && d.availability && d.availability !== 'available'}
+              <p>
+                {availabilityLabel(d.availability)} · Check the source in Inventory.
+              </p>
+            {:else if d.source_id}
               <nav class="action-group" aria-label="Download for {d.label}">
                 {#if d.kind === 'directory'}<button
                     type="button"
@@ -691,10 +820,7 @@
                 >
                   Edit distribution &amp; guide
                 </button>{/if}
-              <button
-                type="button"
-                onclick={() => (reportFor = { id: d.id, label: d.label })}
-              >
+              <button type="button" onclick={() => openReport(d.id)}>
                 Add compatibility report
               </button>
             </nav>
@@ -712,27 +838,11 @@
       </section>
     {:else if activeTab === 'compatibility'}
       <section aria-label="Compatibility">
-        {#if detail.reports.length === 0}<p class="muted">
-            No reports yet — every distribution is untested until you record
-            one.
-          </p>{/if}
-        {#each detail.reports as r (r.id)}
-          <p>
-            <span class="badge">{r.result}</span>
-            <strong>{platformLabel(r.platform)}</strong>{r.runtime
-              ? ` · ${r.runtime}`
-              : ''} · {new Date(r.tested_on).toLocaleDateString()} — {r.notes ??
-              ''}
-          </p>
-        {/each}
-        {#each detail.distributions as d (d.id)}
-          <button
-            type="button"
-            onclick={() => (reportFor = { id: d.id, label: d.label })}
-          >
-            Add report for {d.label}
-          </button>
-        {/each}
+        <CompatibilityPanel
+          reports={detail.reports}
+          distributions={detail.distributions}
+          onAddReport={openReport}
+        />
       </section>
     {:else if activeTab === 'history'}
       <section aria-label="History">
@@ -781,7 +891,6 @@
     dist={distForm.dist}
     gameId={detail.game.id}
     {syncer}
-    webGamesEnabled={webEnabled && isAdmin}
     onclose={() => {
       const id = distForm?.dist?.id;
       distForm = null;
@@ -795,6 +904,8 @@
 {#if reportFor}<ReportForm
     distId={reportFor.id}
     distLabel={reportFor.label}
+    methods={reportDist ? allMethods(reportDist) : []}
+    methodId={reportFor.methodId}
     onclose={() => (reportFor = null)}
     oncreated={() => {
       reportFor = null;
@@ -805,7 +916,16 @@
     game={metadataFor}
     onclose={() => (metadataFor = null)}
     onapplied={(g) => {
-      if (detail) detail = { ...detail, game: g };
+      if (detail)
+        detail = {
+          ...detail,
+          game: {
+            ...g,
+            artwork: detail.game.artwork,
+            personal: detail.game.personal,
+            completed: detail.game.completed
+          }
+        };
       metadataFor = null;
     }}
   />{/if}

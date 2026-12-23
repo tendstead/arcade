@@ -1,13 +1,13 @@
-// Package httpapi exposes the catalog as a JSON API. It never reads,
-// serves or executes game files; paths are validated as data only.
+// Package httpapi serves the catalog and read-only source downloads.
 package httpapi
 
 import (
 	"arcade/internal/access"
+	"arcade/internal/downloads"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,23 +21,37 @@ import (
 )
 
 type Server struct {
-	Access          *access.Directory
-	writes, loginMu sync.Mutex
-	window          time.Time
-	failures        int
-	Store           store.Store
-	Sources         *sources.Config // nil = default-deny for storage endpoints
-	Metadata        *metadata.Client
-	WebBuilds       *webbuilds.Config // nil = no local web builds
+	play              playSessions
+	Transfers         *downloads.Manager
+	reviews           map[string]*scanSession
+	Access            *access.Directory
+	writes, loginMu   sync.Mutex
+	window            time.Time
+	failures          int
+	Store             store.Store
+	Sources           *sources.Config // nil = default-deny for storage endpoints
+	Metadata          *metadata.Queue
+	SyntheticMetadata bool
+	WebBuilds         *webbuilds.Config // nil = no local web builds
 }
 
-func New(s store.Store) *Server { return &Server{Store: s, Access: access.New()} }
+func New(s store.Store) *Server {
+	var db *sql.DB
+	if pg, ok := s.(*store.PostgresStore); ok {
+		db = pg.DownloadDB()
+	}
+	return &Server{Store: s, Access: access.New(), Transfers: downloads.New(db)}
+}
 
-func openLocal(p string) (*os.File, error) { return os.Open(p) }
-func itoa(v int64) string                  { return strconv.FormatInt(v, 10) }
+func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 
 func (s *Server) catalog() *http.ServeMux {
 	mux := http.NewServeMux()
+	s.registerWebGames(mux)
+	s.route(mux, "GET /api/statistics", s.statistics)
+	s.route(mux, "PUT /api/games/{id}/personal", s.personal)
+	s.route(mux, "GET /api/downloads", s.history)
+	s.route(mux, "PUT /api/downloads/limits", s.configureDownloads)
 
 	s.route(mux, "GET /api/games", s.listGames)
 	s.route(mux, "POST /api/games", s.createGame)
@@ -54,6 +68,7 @@ func (s *Server) catalog() *http.ServeMux {
 	s.route(mux, "PUT /api/settings", s.updateSettings)
 	s.registerSources(mux)
 	s.registerMetadata(mux)
+	s.registerDetails(mux)
 	return mux
 }
 
@@ -93,11 +108,21 @@ func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := user(r)
+	art, err := s.Store.ArtIndex(r.Context(), "")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	visible := []domain.Game{}
 	for _, g := range games {
 		if p.CanSee(g.ID) {
+			g.Artwork = art[g.ID]
 			visible = append(visible, g)
 		}
+	}
+	if err := s.decoratePersonal(r, visible); err != nil {
+		writeErr(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, visible)
 }
@@ -112,6 +137,7 @@ func (s *Server) createGame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.queueNewGame(r, created)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -120,6 +146,33 @@ func (s *Server) getGame(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	art, err := s.Store.ArtIndex(r.Context(), d.Game.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	d.Game.Artwork = art[d.Game.ID]
+	games := []domain.Game{d.Game}
+	if err := s.decoratePersonal(r, games); err != nil {
+		writeErr(w, err)
+		return
+	}
+	d.Game = games[0]
+	progress, err := s.Store.GameProgress(r.Context(), user(r).ID, d.Game.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for i := range d.Distributions {
+		dist := &d.Distributions[i]
+		dist.GuideRevision = dist.Revision()
+		dist.Progress = map[string][]bool{}
+		for _, v := range progress[dist.ID] {
+			if method, ok := dist.Method(v.MethodID); ok && method.Revision() == v.Revision {
+				dist.Progress[v.MethodID] = v.Done
+			}
+		}
 	}
 	if user(r).Role != "admin" {
 		for i := range d.Distributions {
@@ -150,6 +203,7 @@ func (s *Server) updateGame(w http.ResponseWriter, r *http.Request) {
 		g.Rating = current.Game.Rating
 		g.VoteCount = current.Game.VoteCount
 	}
+	metadata.Protect(current.Game, &g)
 	updated, err := s.Store.UpdateGame(r.Context(), g)
 	if err != nil {
 		writeErr(w, err)
@@ -163,6 +217,9 @@ func (s *Server) deleteGame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if s.Metadata != nil {
+		s.Metadata.Forget(r.PathValue("id"))
+	}
 	s.Access.ForgetGame(r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -172,6 +229,11 @@ func (s *Server) addDistribution(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &d) {
 		return
 	}
+	if d.SourceID != "" {
+		problem(w, 400, "Import linked files through a source")
+		return
+	}
+	d.SizeBytes, d.PartialBytes, d.Availability = nil, nil, ""
 	d.GameID = r.PathValue("id")
 	created, err := s.Store.AddDistribution(r.Context(), d)
 	if err != nil {
@@ -200,7 +262,12 @@ func (s *Server) updateDistribution(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "Cannot change storage binding")
 		return
 	}
-	d.SizeBytes = old.SizeBytes
+	d.SizeBytes, d.PartialBytes, d.Availability = old.SizeBytes, old.PartialBytes, old.Availability
+	d.Sample, d.ObservedMtime = old.Sample, old.ObservedMtime
+	if old.SourceID != "" && (old.Kind == domain.KindDirectory) != (d.Kind == domain.KindDirectory) {
+		problem(w, 403, "Cannot change physical type")
+		return
+	}
 	if user(r).Role != "admin" {
 		d.WebURL = old.WebURL
 		d.WebBuildID = old.WebBuildID
@@ -233,6 +300,17 @@ func (s *Server) addReport(w http.ResponseWriter, r *http.Request) {
 	}
 	rep.AuthorID = user(r).ID
 	rep.DistributionID = r.PathValue("id")
+	dist, err := s.Store.GetDistribution(r.Context(), rep.DistributionID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	method, ok := dist.Method(rep.MethodID)
+	if !ok {
+		problem(w, 409, "Installation method changed. Reopen this report.")
+		return
+	}
+	rep.MethodID, rep.MethodName, rep.Version = method.ID, method.Name, dist.Version
 	created, err := s.Store.AddReport(r.Context(), rep)
 	if err != nil {
 		writeErr(w, err)

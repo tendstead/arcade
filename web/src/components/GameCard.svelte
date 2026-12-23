@@ -19,7 +19,7 @@
     rating?: number;
     voteCount?: number;
     status?: string;
-    downloaded?: boolean;
+    downloaded?: number;
     favourite?: boolean;
     onclick?: () => void;
     ariaLabel?: string;
@@ -46,6 +46,8 @@
   aria-label={[
     ariaLabel ?? `Open ${title}`,
     statusLabel,
+    downloaded ? `Completed downloads: ${downloaded}` : '',
+    favourite ? 'Favourite' : '',
     rating != null ? `Rated ${rating} out of 10` : '',
     voteCount != null ? `${voteCount} votes` : ''
   ]
@@ -83,7 +85,7 @@
           </span>{/if}
         {#if downloaded}<span
             class="cover-icon"
-            title="Downloaded"
+            title={`Completed downloads: ${downloaded}`}
             aria-label="Downloaded"
             role="img"
           >

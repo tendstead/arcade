@@ -408,3 +408,22 @@ func (d *Directory) ForgetGame(id string) {
 		d.collections[key] = c
 	}
 }
+
+// CanPlay checks current collection grants, including denials in overlapping groups.
+func (d *Directory) CanPlay(p Principal, ids []string) bool {
+	if p.Role == "admin" {
+		return true
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	allow := false
+	for _, id := range ids {
+		switch d.collections[id].Grants[p.ID] {
+		case "deny":
+			return false
+		case "allow":
+			allow = true
+		}
+	}
+	return allow
+}

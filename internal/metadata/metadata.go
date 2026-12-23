@@ -1,7 +1,6 @@
 // Package metadata implements opt-in, explicit-request metadata lookup.
-// Only the user-supplied title query is ever sent; no paths, keys or
-// catalog data leave the server. Offline by default: callers must enable
-// it in settings and request a lookup explicitly. Tests use fake HTTP.
+// Provider requests use titles, language and provider identifiers.
+// Access is disabled by default. Tests use synthetic responses.
 package metadata
 
 import (
@@ -18,9 +17,9 @@ import (
 )
 
 // Candidate is a previewable match. Nothing is applied until the owner
-// confirms selected fields; manual edits are preserved otherwise.
+// confirms the chosen identity. Existing manual fields are preserved.
 type Candidate struct {
-	Source      string   `json:"source"` // "wikidata"
+	Source      string   `json:"source"`
 	ExternalID  string   `json:"external_id,omitempty"`
 	Title       string   `json:"title,omitempty"`
 	Year        *int     `json:"year,omitempty"`
@@ -42,23 +41,27 @@ type Client struct {
 }
 
 func New() *Client {
-	return &Client{BaseURL: "https://www.wikidata.org/w/api.php", HTTP: &http.Client{Timeout: 10 * time.Second}}
+	return &Client{BaseURL: "https://www.wikidata.org/w/api.php", HTTP: &http.Client{Timeout: 10 * time.Second, CheckRedirect: noRedirect}}
 }
 
 func (c *Client) get(ctx context.Context, params url.Values) ([]byte, error) {
 	params.Set("format", "json")
+	params.Set("maxlag", "5")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Tendstead-Arcade/1.0 (local catalog; metadata lookup)")
+	req.Header.Set("User-Agent", "Tendstead-Arcade/1.0 (https://github.com/tendstead/arcade)")
+	if err := beforeCall(ctx); err != nil {
+		return nil, err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("metadata request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("metadata provider returned HTTP %d", resp.StatusCode)
+		return nil, httpFailure(resp)
 	}
 	var out struct {
 		Error *struct {
@@ -69,9 +72,11 @@ func (c *Client) get(ctx context.Context, params url.Values) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal(body, &out)
+	if err = json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
 	if out.Error != nil {
-		return nil, fmt.Errorf("metadata provider error: %s", out.Error.Info)
+		return nil, httpFailure(resp)
 	}
 	return body, nil
 }
@@ -99,8 +104,14 @@ func (c *Client) Search(ctx context.Context, query string) ([]Candidate, error) 
 	if err := json.Unmarshal(body, &res); err != nil {
 		return nil, fmt.Errorf("unexpected metadata response: %w", err)
 	}
+	if res.Search == nil {
+		return nil, errors.New("missing search results")
+	}
 	out := make([]Candidate, 0, len(res.Search))
 	for _, hit := range res.Search {
+		if len(hit.ID) < 2 || !strings.HasPrefix(hit.ID, "Q") || strings.Trim(hit.ID[1:], "0123456789") != "" || hit.Label == "" {
+			return nil, errors.New("invalid search identity")
+		}
 		out = append(out, Candidate{Source: "wikidata", ExternalID: hit.ID, Title: hit.Label, Description: hit.Description})
 	}
 	return out, nil
@@ -108,7 +119,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Candidate, error) 
 
 // Fetch enriches one Wikidata item with inception/developer/publisher/genre claims.
 func (c *Client) Fetch(ctx context.Context, id string) (Candidate, error) {
-	if !strings.HasPrefix(id, "Q") || strings.Trim(id[1:], "0123456789") != "" {
+	if len(id) < 2 || !strings.HasPrefix(id, "Q") || strings.Trim(id[1:], "0123456789") != "" {
 		return Candidate{}, errors.New("invalid Wikidata item id")
 	}
 	body, err := c.get(ctx, url.Values{"action": {"wbgetentities"}, "ids": {id}, "props": {"labels|descriptions|claims"}, "languages": {"en"}})
@@ -144,8 +155,12 @@ func (c *Client) Fetch(ctx context.Context, id string) (Candidate, error) {
 		return Candidate{}, fmt.Errorf("no such Wikidata item %s", id)
 	}
 	cand := Candidate{Source: "wikidata", ExternalID: id, Title: e.Labels.En.Value, Description: e.Descriptions.En.Value}
-	if v := firstString(e.Claims, "P571"); v != "" {
-		if y, err := strconv.Atoi(v[:4]); err == nil {
+	v := firstString(e.Claims, "P577")
+	if v == "" {
+		v = firstString(e.Claims, "P571")
+	}
+	if len(v) >= 4 {
+		if y, err := strconv.Atoi(v[:4]); err == nil && y >= 1950 && y <= 2100 {
 			cand.Year = &y
 		}
 	}
@@ -158,27 +173,33 @@ func (c *Client) Fetch(ctx context.Context, id string) (Candidate, error) {
 	}
 	labels := map[string]string{}
 	if len(ids) > 0 {
-		if lb, err := c.get(ctx, url.Values{"action": {"wbgetentities"}, "ids": {strings.Join(ids, "|")}, "props": {"labels"}, "languages": {"en"}}); err == nil {
-			var lr struct {
-				Entities map[string]struct {
-					Labels struct {
-						En struct {
-							Value string `json:"value"`
-						} `json:"en"`
-					} `json:"labels"`
-				} `json:"entities"`
-			}
-			if json.Unmarshal(lb, &lr) == nil {
-				for id, ent := range lr.Entities {
-					labels[id] = ent.Labels.En.Value
-				}
-			}
+		lb, err := c.get(ctx, url.Values{"action": {"wbgetentities"}, "ids": {strings.Join(ids, "|")}, "props": {"labels"}, "languages": {"en"}})
+		if err != nil {
+			return Candidate{}, err
+		}
+		var lr struct {
+			Entities map[string]struct {
+				Labels struct {
+					En struct {
+						Value string `json:"value"`
+					} `json:"en"`
+				} `json:"labels"`
+			} `json:"entities"`
+		}
+		if err = json.Unmarshal(lb, &lr); err != nil {
+			return Candidate{}, err
+		}
+		for id, ent := range lr.Entities {
+			labels[id] = ent.Labels.En.Value
 		}
 	}
 	resolve := func(p string) string {
 		v := firstString(e.Claims, p)
 		if l, ok := labels[v]; ok && l != "" {
 			return l
+		}
+		if strings.HasPrefix(v, "Q") {
+			return ""
 		}
 		return v
 	}
