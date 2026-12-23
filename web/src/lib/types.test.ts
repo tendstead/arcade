@@ -54,3 +54,51 @@ describe('guide urls', () => {
     expect(platformLabel('proton')).toBe('Proton');
   });
 });
+
+import {
+  allMethods,
+  methodSteps,
+  normalizeKnownIssues,
+  roleLabel,
+  runnerLabel,
+  type Distribution
+} from './types';
+describe('guide methods', () => {
+  const base = {
+    id: 'd1',
+    game_id: 'g1',
+    label: 'Copy',
+    kind: 'installer',
+    rel_path: 'x/setup.exe',
+    checklist: ['Install'],
+    run_steps: ['Launch'],
+    runtime: 'Wine 9.0',
+    methods: [
+      {
+        id: 'm1',
+        name: 'DOSBox',
+        checklist: ['Mount'],
+        run_steps: ['Run'],
+        known_issues: 'Slow audio'
+      }
+    ],
+    created_at: '',
+    updated_at: ''
+  } as Distribution;
+  it('puts the primary method first with id default', () => {
+    const methods = allMethods(base);
+    expect(methods[0]).toMatchObject({ id: 'default', name: 'Default method' });
+    expect(methods[1].id).toBe('m1');
+    expect(methodSteps(methods[0])).toEqual(['Install', 'Launch']);
+  });
+  it('normalizes known issues from string or array', () => {
+    expect(normalizeKnownIssues('a\n\nb')).toEqual(['a', 'b']);
+    expect(normalizeKnownIssues(['a', ''])).toEqual(['a']);
+    expect(normalizeKnownIssues(undefined)).toEqual([]);
+  });
+  it('labels roles and runners', () => {
+    expect(roleLabel('expansion')).toBe('Expansion');
+    expect(runnerLabel('dosbox')).toBe('DOSBox');
+    expect(runnerLabel(undefined)).toBe('Unknown runner');
+  });
+});

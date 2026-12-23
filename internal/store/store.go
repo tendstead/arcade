@@ -12,6 +12,11 @@ import (
 )
 
 type Store interface {
+	PutProgress(context.Context, string, string, domain.Progress) error
+	GameProgress(context.Context, string, string) (map[string][]domain.Progress, error)
+	ArtIndex(context.Context, string) (map[string]map[string]string, error)
+	Image(context.Context, string, string) (Image, error)
+	SetImage(context.Context, string, string, []byte) error
 	CoverGames(ctx context.Context, name string) ([]string, error)
 	ListGames(ctx context.Context, query string) ([]domain.Game, error)
 	GetGame(ctx context.Context, id string) (domain.GameDetail, error)

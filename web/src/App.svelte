@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { AppShell } from '@tendstead/ui';
+  import { AppShell, Modal } from '@tendstead/ui';
   import '@tendstead/ui/theme.css';
   import { api, bindAccount } from './lib/api';
   import {
+    allMethods,
     availabilityLabel,
     formatObservedSize,
     isSafeArtworkURL,
-    isSafeGuideURL,
     isSafeWebURL,
     kindLabel,
-    platformLabel,
     type Distribution,
     type Game,
     type GameDetail,
@@ -29,6 +28,9 @@
   import GameForm from './components/GameForm.svelte';
   import DistributionForm from './components/DistributionForm.svelte';
   import ReportForm from './components/ReportForm.svelte';
+  import Artwork from './components/Artwork.svelte';
+  import InstallationGuide from './components/InstallationGuide.svelte';
+  import CompatibilityPanel from './components/CompatibilityPanel.svelte';
   import InventoryView from './components/InventoryView.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import BrowsePanel from './components/BrowsePanel.svelte';
@@ -69,13 +71,41 @@
   });
   let query = $state('');
   let error = $state('');
+  const cover = $derived(detail?.game.artwork?.cover ?? detail?.game.cover_url);
+  const scene = $derived(detail?.game.artwork?.banner ?? cover);
+  const downloads = $derived(
+    detail?.distributions.filter(
+      (d) => d.source_id && (!d.availability || d.availability === 'available')
+    ) ?? []
+  );
+  let picking = $state(false);
+  function showFile(id: string, browse = false) {
+    picking = false;
+    highlightDist = id;
+    activeTab = 'files';
+    if (browse) browseFor = id;
+    requestAnimationFrame(() =>
+      document
+        .getElementById('dist-' + id)
+        ?.scrollIntoView({ block: 'nearest' })
+    );
+  }
   let highlightDist = $state('');
   let activeTab = $state<
     'overview' | 'installation' | 'files' | 'compatibility' | 'history'
   >('overview');
   let gameForm = $state<{ game: Game | null } | null>(null);
   let distForm = $state<{ dist: Distribution | null } | null>(null);
-  let reportFor = $state<{ id: string; label: string } | null>(null);
+  let reportFor = $state<{
+    id: string;
+    label: string;
+    methodId?: string;
+  } | null>(null);
+  const reportDist = $derived(
+    reportFor && detail
+      ? detail.distributions.find((d) => d.id === reportFor!.id)
+      : undefined
+  );
   let browseFor = $state<string | null>(null);
   let metadataFor = $state<Game | null>(null);
   let webBuilds = $state<WebBuild[]>([]);
@@ -220,6 +250,15 @@
         if (kind === 'game') return api.updateGame(id, payload as Game);
         if (kind === 'dist')
           return api.updateDistribution(id, payload as Distribution);
+        if (kind === 'progress')
+          return api.saveProgress(
+            id,
+            payload as {
+              method_id: string;
+              guide_revision: string;
+              done: boolean[];
+            }
+          );
         return api.updateSettings(payload as Settings);
       })
       .then(applyRoute);
@@ -279,23 +318,9 @@
     await api.deleteDistribution(id);
     if (detail) await loadDetail(detail.game.id);
   }
-  function toggleStep(distId: string, index: number) {
-    if (!detail) return;
-    const d = detail.distributions.find((x) => x.id === distId);
-    if (!d) return;
-    const done = [...(d.checklist_done ?? [])];
-    while (done.length < (d.checklist?.length ?? 0)) done.push(false);
-    done[index] = !done[index];
-    const payload = { ...d, checklist_done: done };
-    syncer.schedule(`dist:${distId}`, payload, (p) =>
-      api.updateDistribution(distId, p as Distribution)
-    );
-    detail = {
-      ...detail,
-      distributions: detail.distributions.map((x) =>
-        x.id === distId ? { ...x, checklist_done: done } : x
-      )
-    };
+  function openReport(distId: string, methodId?: string) {
+    const d = detail?.distributions.find((x) => x.id === distId);
+    if (d) reportFor = { id: d.id, label: d.label, methodId };
   }
   const pathname = $derived(
     route.name === 'game'
@@ -473,7 +498,7 @@
             status={g.compatibility}
             title={g.title}
             year={g.year}
-            coverUrl={g.cover_url}
+            coverUrl={g.artwork?.cover ?? g.cover_url}
             rating={g.rating}
             voteCount={g.vote_count}
             onclick={() => navigate(`#/games/${g.id}`)}
@@ -500,10 +525,14 @@
       ← Back to library
     </button>
     <header class="banner">
-      {#if detail.game.cover_url && isSafeArtworkURL(detail.game.cover_url)}
-        <img class="scene" src={detail.game.cover_url} alt="" /><img
+      {#if scene && isSafeArtworkURL(scene)}<img
+          class="scene"
+          src={scene}
+          alt=""
+        />{/if}
+      {#if cover && isSafeArtworkURL(cover)}<img
           class="banner-cover"
-          src={detail.game.cover_url}
+          src={cover}
           alt=""
         />
       {:else}
@@ -526,10 +555,23 @@
             )}{#if detail.game.vote_count !== undefined}
               · {detail.game.vote_count} votes{/if}
           </p>{/if}
-        {#if canEdit || canCreate}<nav
+        {#if downloads.length || canEdit || canCreate}<nav
             class="action-group"
             aria-label="Game actions"
           >
+            {#if downloads.length === 1 && downloads[0].kind !== 'directory'}<a
+                class="btn"
+                href={api.downloadUrl(downloads[0].id)}
+                download
+              >
+                Download
+              </a>
+            {:else if downloads.length}<button
+                type="button"
+                onclick={() => (picking = true)}
+              >
+                Download options
+              </button>{/if}
             {#if canEdit}<button
                 type="button"
                 onclick={() => (gameForm = { game: detail!.game })}
@@ -552,6 +594,35 @@
       </div>
     </header>
 
+    <Modal bind:open={picking} title="Download options">
+      <div class="picker">
+        {#each downloads as d (d.id)}
+          <div>
+            <strong>{d.label}{d.version ? ' · ' + d.version : ''}</strong>
+            <span class="muted">
+              {kindLabel(d.kind)} · {formatObservedSize(
+                d.size_bytes,
+                d.partial_bytes
+              )}
+            </span>
+            {#if d.kind === 'directory'}<button
+                type="button"
+                onclick={() => showFile(d.id, true)}
+              >
+                Browse files
+              </button>
+            {:else}<a
+                class="btn"
+                href={api.downloadUrl(d.id)}
+                download
+                onclick={() => (picking = false)}
+              >
+                Download
+              </a>{/if}
+          </div>
+        {/each}
+      </div>
+    </Modal>
     <div class="tabs" role="tablist" aria-label="Game sections">
       {#each tabs as [id, label], index (id)}
         <button
@@ -571,67 +642,42 @@
 
     {#if activeTab === 'overview'}
       <section aria-label="Overview">
+        <div class="editions">
+          {#each detail.distributions as d (d.id)}<button
+              type="button"
+              onclick={() => showFile(d.id)}
+            >
+              {d.label}{d.version ? ' · ' + d.version : ''}
+              <span class="badge">
+                {d.role === 'base' || !d.role ? kindLabel(d.kind) : d.role}
+              </span>
+            </button>{/each}
+        </div>
         {#if detail.game.description}<p>{detail.game.description}</p>{/if}
         {#each detail.game.tags ?? [] as t, i (i)}<span class="badge">
             {t}
           </span>{/each}
         {#if !detail.game.description}<p class="muted">
-            No description yet. Use Find metadata or Edit game to add one.
+            No description yet.{#if canCreate}
+              Use Find metadata or Edit game to add one.{/if}
           </p>{/if}
       </section>
+      {#key detail.game.id}<Artwork
+          game={detail.game}
+          {isAdmin}
+          refresh={() => loadDetail(detail!.game.id)}
+        />{/key}
     {:else if activeTab === 'installation'}
       <section aria-label="Installation">
-        {#if detail.distributions.length === 0}<div class="empty">
-            <p>No distributions yet.</p>
-          </div>{/if}
-        {#each detail.distributions as d (d.id)}
-          <section class="panel" aria-label={`Installation for ${d.label}`}>
-            <h3>{d.label} <span class="badge">{kindLabel(d.kind)}</span></h3>
-            <p>
-              <code>{d.rel_path}</code> · {formatObservedSize(
-                d.size_bytes,
-                d.partial_bytes
-              )}{d.version ? ` · v${d.version}` : ''}{d.runtime
-                ? ` · ${d.runtime}`
-                : ''}
-            </p>
-            {#if d.checklist?.length}
-              <fieldset class="guide">
-                <legend>Install / run steps</legend>
-                {#each d.checklist as step, i (i)}<label class="check">
-                    <input
-                      type="checkbox"
-                      checked={d.checklist_done?.[i] ?? false}
-                      disabled={!canEdit}
-                      onchange={() => toggleStep(d.id, i)}
-                    />
-                    {step}
-                  </label>{/each}
-              </fieldset>
-            {/if}
-            {#if d.known_issues}<p>
-                <strong>Known issues:</strong>
-                {d.known_issues}
-              </p>{/if}
-            {#if d.compatibility_notes}<p>
-                <strong>Compatibility:</strong>
-                {d.compatibility_notes}
-              </p>{/if}
-            {#if d.patch_notes}<p>
-                <strong>Patch:</strong>
-                {d.patch_notes}
-              </p>{/if}
-            {#if d.mod_notes}<p><strong>Mods:</strong> {d.mod_notes}</p>{/if}
-            {#if d.links?.length}<ul class="links">
-                {#each d.links as l, i (i)}{#if isSafeGuideURL(l.url)}<li>
-                      <a href={l.url} target="_blank" rel="noopener noreferrer">
-                        {l.label} ↗
-                      </a>
-                    </li>{/if}{/each}
-              </ul>{/if}
-            {#if d.notes}<p>{d.notes}</p>{/if}
-          </section>
-        {/each}
+        <InstallationGuide
+          onProgress={(id, method, done) => {
+            const d = detail?.distributions.find((x) => x.id === id);
+            if (d) d.progress = { ...d.progress, [method]: done };
+          }}
+          distributions={detail.distributions}
+          {syncer}
+          onAddReport={openReport}
+        />
       </section>
     {:else if activeTab === 'files'}
       <section aria-label="Files">
@@ -703,10 +749,7 @@
                 >
                   Edit distribution &amp; guide
                 </button>{/if}
-              <button
-                type="button"
-                onclick={() => (reportFor = { id: d.id, label: d.label })}
-              >
+              <button type="button" onclick={() => openReport(d.id)}>
                 Add compatibility report
               </button>
             </nav>
@@ -724,27 +767,11 @@
       </section>
     {:else if activeTab === 'compatibility'}
       <section aria-label="Compatibility">
-        {#if detail.reports.length === 0}<p class="muted">
-            No reports yet — every distribution is untested until you record
-            one.
-          </p>{/if}
-        {#each detail.reports as r (r.id)}
-          <p>
-            <span class="badge">{r.result}</span>
-            <strong>{platformLabel(r.platform)}</strong>{r.runtime
-              ? ` · ${r.runtime}`
-              : ''} · {new Date(r.tested_on).toLocaleDateString()} — {r.notes ??
-              ''}
-          </p>
-        {/each}
-        {#each detail.distributions as d (d.id)}
-          <button
-            type="button"
-            onclick={() => (reportFor = { id: d.id, label: d.label })}
-          >
-            Add report for {d.label}
-          </button>
-        {/each}
+        <CompatibilityPanel
+          reports={detail.reports}
+          distributions={detail.distributions}
+          onAddReport={openReport}
+        />
       </section>
     {:else if activeTab === 'history'}
       <section aria-label="History">
@@ -807,6 +834,8 @@
 {#if reportFor}<ReportForm
     distId={reportFor.id}
     distLabel={reportFor.label}
+    methods={reportDist ? allMethods(reportDist) : []}
+    methodId={reportFor.methodId}
     onclose={() => (reportFor = null)}
     oncreated={() => {
       reportFor = null;
@@ -817,7 +846,8 @@
     game={metadataFor}
     onclose={() => (metadataFor = null)}
     onapplied={(g) => {
-      if (detail) detail = { ...detail, game: g };
+      if (detail)
+        detail = { ...detail, game: { ...g, artwork: detail.game.artwork } };
       metadataFor = null;
     }}
   />{/if}

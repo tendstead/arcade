@@ -36,6 +36,6 @@ Remaining gaps include limited scanning, missing bandwidth controls and incomple
 | 9e | Optional legacy preservation | Evaluate Flash via Ruffle and DOS browser emulation separately with authorized examples. Record compatibility and save limitations per title. |
 | 10 | Optional research | Separately approve bounded executable metadata trials and per-title browser or multiplayer feasibility. Report results before proposing production changes. |
 
-Batch 4 is checkpointed. The current assignment is **Batch 5 only**. Build a persistent admin metadata queue with title search, deferred preview, automatic fallback and fill-only confirmation. Verify synthetic providers, retry and recovery cases above. Exclude live lookups, artwork downloads and later batches.
+Batch 5 is checkpointed. The current assignment is **Batch 6 only**. Build protected local artwork, game details, multiple installation methods, personal checklist sync and method-specific compatibility reports. Test synthetic copies, mixed results, independent progress, authorization and fallback. Exclude live providers, execution, transfer limits and later batches.
 
 Multiplayer, dedicated game servers, ZIP uploads and games requiring external backends are outside the initial Web Games scope. Revisit them separately.

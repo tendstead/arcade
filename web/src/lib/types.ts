@@ -1,4 +1,5 @@
 export interface Game {
+  artwork?: Record<string, string>;
   compatibility?: string;
   id: string;
   title: string;
@@ -23,12 +24,30 @@ export interface GuideLink {
 export type Availability =
   'available' | 'missing' | 'unavailable' | 'changed' | 'unknown';
 
+export interface GuideMethod {
+  id: string;
+  name: string;
+  runtime?: string;
+  checklist?: string[];
+  run_steps?: string[];
+  known_issues?: string[] | string;
+}
+
+export type DistributionRole = 'base' | 'expansion' | 'patch' | 'mod';
+
 export interface Distribution {
   id: string;
   game_id: string;
   label: string;
   kind: string;
   rel_path: string;
+  role?: DistributionRole;
+  method_name?: string;
+  run_steps?: string[];
+  methods?: GuideMethod[];
+  guide_revision?: string;
+  /** Personal progress keyed by method id; array is install steps then run steps. */
+  progress?: Record<string, boolean[]>;
   size_bytes?: number;
   /** Lower bound only, present when size_bytes is absent (partial scan). */
   partial_bytes?: number;
@@ -228,7 +247,13 @@ export interface InventoryRow extends Distribution {
 export interface Report {
   id: string;
   distribution_id: string;
+  /** Operating system: linux, windows, macos, android, web (legacy: unknown). */
   platform: string;
+  method_id?: string;
+  method_name?: string;
+  runner?: string;
+  /** Game version at the time of the report. */
+  version?: string;
   runtime?: string;
   result: string;
   tested_on: string;
@@ -262,7 +287,16 @@ export const KINDS = [
   ['unknown', 'Unknown']
 ] as const;
 
-export const PLATFORMS = ['wine', 'proton', 'lutris', 'windows'] as const; // runners, not OS platforms
+export const RUNNERS = [
+  'native',
+  'wine',
+  'proton',
+  'lutris',
+  'dosbox',
+  'other'
+] as const;
+/** @deprecated Use RUNNERS for runners and OS_PLATFORMS for operating systems. */
+export const PLATFORMS = RUNNERS;
 export const OS_PLATFORMS = [
   'linux',
   'windows',
@@ -278,11 +312,48 @@ export function platformLabel(p: string): string {
       android: 'Android',
       web: 'Web',
       macos: 'macOS',
+      unknown: 'Unknown OS',
+      native: 'Native',
       wine: 'Wine',
       proton: 'Proton',
-      lutris: 'Lutris'
+      lutris: 'Lutris',
+      dosbox: 'DOSBox',
+      other: 'Other'
     }[p] ?? p
   );
+}
+export function runnerLabel(r?: string): string {
+  return r ? platformLabel(r) : 'Unknown runner';
+}
+export function roleLabel(role?: string): string {
+  return (
+    { base: 'Base game', expansion: 'Expansion', patch: 'Patch', mod: 'Mod' }[
+      role ?? ''
+    ] ?? 'Base game'
+  );
+}
+/** Primary (default) method plus any alternative methods, in order. */
+export function allMethods(d: Distribution): GuideMethod[] {
+  const primary: GuideMethod = {
+    id: 'default',
+    name: d.method_name?.trim() || 'Default method',
+    runtime: d.runtime,
+    checklist: d.checklist,
+    run_steps: d.run_steps,
+    known_issues: d.known_issues
+  };
+  return [primary, ...(d.methods ?? [])];
+}
+export function methodSteps(m: GuideMethod): string[] {
+  return [...(m.checklist ?? []), ...(m.run_steps ?? [])];
+}
+export function normalizeKnownIssues(issues?: string[] | string): string[] {
+  if (!issues) return [];
+  if (Array.isArray(issues)) return issues.filter(Boolean);
+  return issues
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 export function isSafeWebURL(u: string): boolean {
   try {
@@ -362,7 +433,12 @@ export function isSafeRelPath(p: string): boolean {
   return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 }
 
-/** Only internal same-origin artwork under /art/*.svg is ever rendered. */
+/** Only bundled artwork and authenticated image routes are rendered. */
 export function isSafeArtworkURL(u: string): boolean {
-  return /^\/art\/[A-Za-z0-9._-]+\.svg$/.test(u) && !u.includes('..');
+  return (
+    /^\/api\/games\/[A-Za-z0-9_-]+\/artwork\/(cover|banner|screen[1-4])\?v=[a-f0-9]+$/.test(
+      u
+    ) ||
+    (/^\/art\/[A-Za-z0-9._-]+\.svg$/.test(u) && !u.includes('..'))
+  );
 }

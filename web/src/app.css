@@ -807,3 +807,79 @@ table.inventory {
     max-width: 100%;
   }
 }
+
+.guide-layout {
+  display: grid;
+  gap: 1rem;
+}
+.guide-selectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem;
+}
+.guide-panel {
+  margin: 0;
+}
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.progress-row progress {
+  flex: 1 1 10rem;
+  min-width: 8rem;
+}
+.guide-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.4rem;
+}
+.guide-steps .check {
+  align-items: flex-start;
+}
+.method-editor {
+  display: grid;
+  gap: 0.5rem;
+  border: 1px solid var(--ts-border, #ccc);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+.compat-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.report-card {
+  border-top: 1px solid var(--ts-border, #ddd);
+  padding: 0.5rem 0;
+}
+.report-card p {
+  margin: 0.25rem 0;
+}
+.editions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin: 1rem 0;
+}
+.editions button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.picker,
+.picker > div {
+  display: grid;
+  gap: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.picker > div {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+}

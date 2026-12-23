@@ -197,7 +197,9 @@ export function createSyncer(
       }
       for (const key of keys) {
         if (
-          !/^(settings|(game|dist):[a-zA-Z0-9_-]+)$/.test(key) ||
+          !/^(settings|(game|dist):[a-zA-Z0-9_-]+|progress:[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+)$/.test(
+            key
+          ) ||
           pending.has(key)
         )
           continue;

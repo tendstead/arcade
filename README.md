@@ -101,3 +101,13 @@ For [IGDB](https://api-docs.igdb.com/), review the provider terms for your insta
 - The worker serializes requests, spaces provider calls at least two seconds apart and honors longer Retry-After windows. Temporary failures retry after approximately 15 minutes, one hour, six hours and one day with added jitter. Further failures require attention. There are no provider health checks.
 - Equivalent English searches and details share a seven-day cache, including genuine empty searches. Job history and confirmed game data are separate. No scheduled refresh runs on completed games. The open dialog checks local job state with increasing delays and stops when closed or when work has settled.
 - In the synthetic demo choose Combined, search for Alpine Signal and preview the 2021 edition. Search for `No match` to try an empty result. The Docker suite uses synthetic providers, a disposable database and a restart test. No production service is needed.
+
+### Artwork, guides and compatibility
+
+For a Batch 5 database, back up the catalog and apply `migrations/009_guides.sql` before starting this version. Backups now include artwork and personal progress. Demo changes disappear on restart.
+
+- In Overview, admins can upload a cover, banner and up to four screenshots per game. Arcade accepts PNG and JPEG files up to 8 MiB, 12 megapixels and 8192 pixels per side. It stores re-encoded PNGs in PostgreSQL, which can use more space than the original files. Access follows game permissions. Removing an uploaded cover restores the bundled cover or title initial.
+- In Files, edit an edition to describe the base game, expansion, patch or mod. Add alternative methods as needed. Installation offers a plain-text guide and syncs each reader’s checklist separately. Changing ordered steps invalidates that method’s prior checks. Old shared ticks remain unattributed.
+- Compatibility records the tested game version and method name alongside OS, runner, runtime version, date and result. Older Wine, Proton and Lutris entries show an unknown OS. Different tested outcomes appear as mixed. Untested entries do not count as outcomes.
+
+For a demo, open Alpine Signal. Compare the portable and Wine instructions, then filter the two reports by OS. No game files need to be installed or executed.

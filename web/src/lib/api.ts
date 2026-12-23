@@ -59,6 +59,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  setArtwork: (id: string, slot: string, file?: File) =>
+    req<void>(
+      `/api/games/${id}/artwork/${slot}`,
+      file
+        ? { method: 'PUT', body: file, headers: { 'Content-Type': file.type } }
+        : { method: 'DELETE' }
+    ),
   getSession: () => req<Session>('/api/session'),
   login: (username: string, password: string) =>
     req<Session>('/api/login', {
@@ -113,6 +120,16 @@ export const api = {
     }),
   deleteDistribution: (id: string) =>
     req<void>(`/api/distributions/${id}`, { method: 'DELETE' }),
+  saveProgress: (
+    distId: string,
+    body: { method_id: string; guide_revision: string; done: boolean[] }
+  ) =>
+    req<void>(`/api/distributions/${distId}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    }),
+  guideUrl: (distId: string, methodId = 'default') =>
+    `/api/distributions/${distId}/guide?method=${encodeURIComponent(methodId)}`,
   addReport: (distId: string, r: Partial<Report>) =>
     req<Report>(`/api/distributions/${distId}/reports`, {
       method: 'POST',

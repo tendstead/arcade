@@ -18,6 +18,8 @@ func newID() string {
 }
 
 type MemoryStore struct {
+	progress map[progressKey]domain.Progress
+	artwork  map[artKey]Image
 	mu       sync.RWMutex
 	games    map[string]domain.Game
 	dists    map[string]domain.Distribution
@@ -125,8 +127,14 @@ func (m *MemoryStore) DeleteGame(_ context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	delete(m.games, id)
+	for key := range m.artwork {
+		if key.game == id {
+			delete(m.artwork, key)
+		}
+	}
 	for did, d := range m.dists {
 		if d.GameID == id {
+			m.clearProgress(did)
 			delete(m.dists, did)
 		}
 	}
@@ -175,6 +183,7 @@ func (m *MemoryStore) DeleteDistribution(_ context.Context, id string) error {
 	if _, ok := m.dists[id]; !ok {
 		return domain.ErrNotFound
 	}
+	m.clearProgress(id)
 	delete(m.dists, id)
 	for rid, r := range m.reps {
 		if r.DistributionID == id {
@@ -243,7 +252,7 @@ func (m *MemoryStore) Inventory(_ context.Context) ([]domain.InventoryRow, error
 				count++
 			}
 		}
-		out = append(out, domain.InventoryRow{Distribution: d, GameTitle: g.Title, Status: domain.BestStatus(results), ReportCount: count})
+		out = append(out, domain.InventoryRow{Distribution: d, GameTitle: g.Title, HasPlayable: domain.HasPlayable(results), Status: domain.Compatibility(results), ReportCount: count})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].GameTitle != out[j].GameTitle {

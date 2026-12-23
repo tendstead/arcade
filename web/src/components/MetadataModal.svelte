@@ -118,7 +118,7 @@
   const igdbMissing = $derived(igdbRequired && igdbConfigured === false);
   $effect(() => {
     if (enabled && !igdbMissing)
-      document.querySelector<HTMLInputElement>('dialog input')?.focus();
+      document.querySelector<HTMLInputElement>('dialog[open] input')?.focus();
   });
 
   let hidePreview = $state(false);

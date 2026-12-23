@@ -223,6 +223,27 @@ func seed(ctx context.Context, st store.Store) error {
 		{"Dune Relay", "Directory", domain.KindDirectory, "Library/Dune Relay/game"},
 	}
 	for i, fd := range fictional {
+		if fd.title == "Alpine Signal" {
+			d, err := st.AddDistribution(ctx, domain.Distribution{GameID: ids[fd.title], Label: fd.label, Kind: fd.kind, RelPath: fd.rel, SizeBytes: int64Ptr(80000000), Version: "1.2", Runtime: "Windows", Checklist: []string{"Extract the archive into a writable folder", "Keep the Data folder beside Signal.exe"}, KnownIssues: "Switch to windowed mode if the screen stays black.", Guide: domain.Guide{MethodName: "Portable", RunSteps: []string{"Open Signal.exe", "Select a new profile"}, Methods: []domain.GuideMethod{{ID: "wine", Name: "Wine", Runtime: "Wine 9", Checklist: []string{"Extract the archive", "Create a separate Wine prefix"}, RunSteps: []string{"Open Signal.exe with Wine"}}}}})
+			if err != nil {
+				return err
+			}
+			for _, r := range []domain.Report{
+				{Platform: "linux", Runner: "wine", Runtime: "Wine 9", MethodID: "wine", MethodName: "Wine", Result: domain.ResultPlayable, Notes: "Windowed mode works."},
+				{Platform: "windows", Runner: "native", MethodID: "default", MethodName: "Portable", Result: domain.ResultFailed, Notes: "Black screen in fullscreen mode."},
+			} {
+				r.DistributionID = d.ID
+				r.TestedOn = time.Now().UTC()
+				r.Version = d.Version
+				if _, err := st.AddReport(ctx, r); err != nil {
+					return err
+				}
+			}
+			if _, err := st.AddDistribution(ctx, domain.Distribution{GameID: ids[fd.title], Label: "Summit expansion", Kind: domain.KindInstaller, RelPath: "Library/Alpine Signal/summit.exe", Checklist: []string{"Install the base game first", "Choose the same installation folder"}, Guide: domain.Guide{Role: "expansion"}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := add(fd.title, fd.label, fd.kind, fd.rel, int64Ptr(int64(80_000_000+i*10_000_000)), []string{"Extract or run", "Test launch"}); err != nil {
 			return err
 		}

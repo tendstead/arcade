@@ -53,6 +53,7 @@ func (s *Server) catalog() *http.ServeMux {
 	s.route(mux, "PUT /api/settings", s.updateSettings)
 	s.registerSources(mux)
 	s.registerMetadata(mux)
+	s.registerDetails(mux)
 	return mux
 }
 
@@ -92,9 +93,15 @@ func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := user(r)
+	art, err := s.Store.ArtIndex(r.Context(), "")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	visible := []domain.Game{}
 	for _, g := range games {
 		if p.CanSee(g.ID) {
+			g.Artwork = art[g.ID]
 			visible = append(visible, g)
 		}
 	}
@@ -120,6 +127,27 @@ func (s *Server) getGame(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	art, err := s.Store.ArtIndex(r.Context(), d.Game.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	d.Game.Artwork = art[d.Game.ID]
+	progress, err := s.Store.GameProgress(r.Context(), user(r).ID, d.Game.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for i := range d.Distributions {
+		dist := &d.Distributions[i]
+		dist.GuideRevision = dist.Revision()
+		dist.Progress = map[string][]bool{}
+		for _, v := range progress[dist.ID] {
+			if method, ok := dist.Method(v.MethodID); ok && method.Revision() == v.Revision {
+				dist.Progress[v.MethodID] = v.Done
+			}
+		}
 	}
 	if user(r).Role != "admin" {
 		for i := range d.Distributions {
@@ -247,6 +275,17 @@ func (s *Server) addReport(w http.ResponseWriter, r *http.Request) {
 	}
 	rep.AuthorID = user(r).ID
 	rep.DistributionID = r.PathValue("id")
+	dist, err := s.Store.GetDistribution(r.Context(), rep.DistributionID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	method, ok := dist.Method(rep.MethodID)
+	if !ok {
+		problem(w, 409, "Installation method changed. Reopen this report.")
+		return
+	}
+	rep.MethodID, rep.MethodName, rep.Version = method.ID, method.Name, dist.Version
 	created, err := s.Store.AddReport(r.Context(), rep)
 	if err != nil {
 		writeErr(w, err)

@@ -206,7 +206,7 @@ func (s *Server) route(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 		}
 		switch pattern {
 		case "GET /api/games", "GET /api/inventory", "GET /api/summary", "GET /api/settings", "PUT /api/settings":
-		case "GET /api/games/{id}", "PUT /api/games/{id}":
+		case "GET /api/games/{id}/artwork/{slot}", "GET /api/games/{id}", "PUT /api/games/{id}":
 			if !p.CanSee(r.PathValue("id")) {
 				writeErr(w, domain.ErrNotFound)
 				return
@@ -215,13 +215,13 @@ func (s *Server) route(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 				problem(w, 403, "curator required")
 				return
 			}
-		case "GET /api/distributions/{id}/download", "GET /api/distributions/{id}/browse", "GET /api/distributions/{id}/browse/download", "POST /api/distributions/{id}/reports", "PUT /api/distributions/{id}":
+		case "GET /api/distributions/{id}/guide", "PUT /api/distributions/{id}/progress", "GET /api/distributions/{id}/download", "GET /api/distributions/{id}/browse", "GET /api/distributions/{id}/browse/download", "POST /api/distributions/{id}/reports", "PUT /api/distributions/{id}":
 			d, err := s.Store.GetDistribution(r.Context(), r.PathValue("id"))
 			if err != nil || !p.CanSee(d.GameID) {
 				writeErr(w, domain.ErrNotFound)
 				return
 			}
-			if r.Method == "PUT" && p.Role != "curator" {
+			if r.Method == "PUT" && p.Role != "curator" && pattern != "PUT /api/distributions/{id}/progress" {
 				problem(w, 403, "curator required")
 				return
 			}
@@ -352,7 +352,7 @@ func (s *Server) visibleSummary(r *http.Request) (domain.Summary, error) {
 		if row.ReportCount == 0 {
 			sm.UntestedCount++
 		}
-		if row.Status == "playable" || row.Status == "verified" {
+		if row.HasPlayable {
 			sm.PlayableCount++
 		}
 	}
