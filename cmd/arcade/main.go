@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/tendstead/backend/metrics"
+
 	"archive/zip"
 	"bytes"
 	"context"
@@ -207,7 +209,11 @@ func main() {
 		}()
 	}
 	log.Printf("listening on %s", *addr)
-	log.Fatal(http.ListenAndServe(*addr, mux))
+	srv := &http.Server{Addr: *addr, Handler: mux}
+	stopMetrics := metrics.Attach(srv, os.Getenv("TENDSTEAD_METRICS_ADDR"))
+	errServe := srv.ListenAndServe()
+	stopMetrics()
+	log.Fatal(errServe)
 }
 
 func envOr(k, def string) string {

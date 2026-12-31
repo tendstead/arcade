@@ -200,3 +200,16 @@ Both probes ran against the static build handler on loopback with the WebAssembl
 Open **Inventory** and select a source. Choose **Top level only** to list its immediate files and folders without reading their contents or refreshing availability. A folder can represent an installed copy. Import it as a single edition and Arcade will measure its contents within the scan bounds. Individual files are downloadable by browsing the folder. Import the corresponding ZIP as a separate edition of the same game for a single resumable download. Arcade leaves both originals in place.
 
 Choose **Scan for games** to examine nested files and reconcile availability. The demo has an example installation and a ZIP with identical sample content so you can compare both views.
+
+### Optional private monitoring
+
+Set `TENDSTEAD_METRICS_ADDR` to an explicit loopback or private IP and port
+to serve Prometheus metrics at `/metrics` on a separate listener. Leave it
+unset to disable instrumentation. Use an address reachable only by the
+collector. This endpoint has no authentication. Do not expose it through
+the public proxy. Wildcard binds and hostnames are rejected.
+
+The shared Tendstead backend reports Go runtime metrics, active requests,
+HTTP status classes and request durations. Routes use registered patterns
+when available. Query strings and raw request paths are excluded. Listener
+failure logs a warning and leaves the application running.
